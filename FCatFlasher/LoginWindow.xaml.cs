@@ -24,7 +24,16 @@ namespace FCatFlasher
             InitializeComponent();
 
             _authenticationService = authenticationService;
-            UsernameTextBox.Focus();
+            // The last operator who logged in on this PC: only the password is left to type.
+            string lastUsername = _authenticationService.GetLastUsername();
+            UsernameTextBox.Text = lastUsername;
+            Loaded += (_, _) =>
+            {
+                if (string.IsNullOrWhiteSpace(lastUsername))
+                    UsernameTextBox.Focus();
+                else
+                    PasswordBox.Focus();
+            };
         }
 
         internal CurrentUser? CurrentUser { get; private set; }

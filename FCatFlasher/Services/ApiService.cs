@@ -1,5 +1,6 @@
 ﻿using FCatFlasher.Models;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -21,6 +22,38 @@ namespace FCatFlasher.Services
 
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+        // Credentials of the logged-in operator, kept in memory only. The server forgets a login
+        // after 12 h or a restart; requests then get 401 and the client logs in again once.
+        private readonly object _authLock = new();
+        private string _reauthUsername = string.Empty;
+        private string _reauthPassword = string.Empty;
+
+        /// <summary>Remembers the credentials for an automatic re-login (also after an offline login).</summary>
+        public void SetCredentials(string username, string password)
+        {
+            lock (_authLock)
+            {
+                _reauthUsername = username.Trim();
+                _reauthPassword = password;
+            }
+        }
+
+        /// <summary>
+        /// Logs in again with the remembered credentials (e.g. an offline session when the server
+        /// is back). Returns false if the server rejected them; throws if it cannot be reached.
+        /// </summary>
+        public bool TryReconnect()
+        {
+            string username, password;
+            lock (_authLock)
+            {
+                username = _reauthUsername;
+                password = _reauthPassword;
+            }
+
+            return username.Length > 0 && Login(username, password) != null;
+        }
+
 /// <summary>
 /// Авторизує оператора на сервері та зберігає bearer-токен для наступних запитів.
 /// </summary>
@@ -36,6 +69,8 @@ namespace FCatFlasher.Services
             if (!string.IsNullOrWhiteSpace(response.Token))
                 _httpClient.DefaultRequestHeaders.Authorization =
                     new AuthenticationHeaderValue("Bearer", response.Token);
+
+            SetCredentials(username, password);
 
             return new CurrentUser
             {
@@ -245,9 +280,9 @@ namespace FCatFlasher.Services
         {
             string expectedChecksum = LoadFirmwareChecksum(firmwareId);
 
-            using HttpResponseMessage response = _httpClient
+            using HttpResponseMessage response = Send(() => _httpClient
                 .GetAsync($"api/firmware/{firmwareId}/download")
-                .GetAwaiter().GetResult();
+                .GetAwaiter().GetResult());
             response.EnsureSuccessStatusCode();
 
             string downloadFileName = response.Content.Headers.ContentDisposition?.FileNameStar
@@ -322,13 +357,21 @@ namespace FCatFlasher.Services
 /// </summary>
         private TResponse? Get<TResponse>(string url)
         {
-            using HttpResponseMessage response = _httpClient
+            using HttpResponseMessage response = Send(() => _httpClient
                 .GetAsync(url)
                 .GetAwaiter()
-                .GetResult();
+                .GetResult());
+
+            // 404 = "no such record". Any other error is reported instead of looking like
+            // "no data" (counters 0, empty lists) as before.
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return default;
 
             if (!response.IsSuccessStatusCode)
-                return default;
+                throw new HttpRequestException(
+                    $"GET {url}: HTTP {(int)response.StatusCode} ({response.ReasonPhrase})",
+                    inner: null,
+                    response.StatusCode);
 
             return response.Content
                 .ReadFromJsonAsync<TResponse>(JsonOptions)
@@ -341,10 +384,10 @@ namespace FCatFlasher.Services
 /// </summary>
         private void Post<TRequest>(string url, TRequest request)
         {
-            using HttpResponseMessage response = _httpClient
+            using HttpResponseMessage response = Send(() => _httpClient
                 .PostAsJsonAsync(url, request, JsonOptions)
                 .GetAwaiter()
-                .GetResult();
+                .GetResult());
 
             if (response.IsSuccessStatusCode)
                 return;
@@ -365,7 +408,25 @@ namespace FCatFlasher.Services
         }
 
 /// <summary>
-/// Виконує POST із JSON-відповіддю.
+/// Sends a request; on 401 (login expired or the server restarted) logs in again with the
+/// remembered credentials and repeats the request once.
+/// </summary>
+        private HttpResponseMessage Send(Func<HttpResponseMessage> request)
+        {
+            HttpResponseMessage response = request();
+            if (response.StatusCode != HttpStatusCode.Unauthorized)
+                return response;
+
+            response.Dispose();
+            if (!TryReconnect())
+                throw new UnauthorizedAccessException(
+                    "Сервер відхилив повторний вхід. Перезапустіть програму й увійдіть знову.");
+
+            return request();
+        }
+
+/// <summary>
+/// Виконує POST із JSON-відповіддю (лише вхід: без повторного входу на 401).
 /// </summary>
         private TResponse? Post<TRequest, TResponse>(string url, TRequest request)
         {

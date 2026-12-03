@@ -32,6 +32,7 @@ internal static class Program
                 await Test("missing rework serial creates separate database rows", TestMissingReworkSerialDatabaseRows);
                 await Test("missing rework serial is derived from MCU serial", TestReworkSerialFromMcu);
                 await Test("revision migration preserves pending data", TestMigration);
+                await Test("expired login is renewed once, other errors are reported", TestApiRelogin);
                 await Test("device update during HTTP remains pending", () => TestRevision(false));
                 await Test("rework update during HTTP remains pending", () => TestRevision(true));
                 await Test("concurrent sync sends a pending row once", TestConcurrentSync);
@@ -626,6 +627,45 @@ internal static class Program
             await onRequest(request);
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body?.Invoke(request) ?? "{}") };
         }
+    }
+
+    private static Task TestApiRelogin()
+    {
+        var requests = new List<string>();
+        bool loggedInAgain = false;
+        var api = new ApiService("http://test.invalid/", new ResponseHandler(request =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            requests.Add(path);
+            if (path == "/api/auth/login")
+            {
+                loggedInAgain = requests.Count > 1;
+                return Json("{\"id\":1,\"username\":\"380501112233\",\"fullName\":\"Op\",\"token\":\"t\"}");
+            }
+            if (path == "/api/box-reports")
+                return loggedInAgain ? Json("[]") : new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        }));
+
+        Check(api.Login("380501112233", "secret") != null, "Login failed");
+        Check(api.LoadBoxReports().Count == 0, "Box reports after re-login");
+        Check(requests.SequenceEqual(["/api/auth/login", "/api/box-reports", "/api/auth/login", "/api/box-reports"]),
+            "401 did not trigger exactly one re-login: " + string.Join(", ", requests));
+
+        bool reported = false;
+        try { api.CountDeviceRegistrationsFrom(DateTime.Today, "PRODUCTION"); }
+        catch (HttpRequestException) { reported = true; }
+        Check(reported, "HTTP 500 was shown as a zero counter");
+        return Task.CompletedTask;
+
+        static HttpResponseMessage Json(string body) =>
+            new(HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+    }
+
+    private sealed class ResponseHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(respond(request));
     }
 
     private sealed class FakeSerial : SerialService
