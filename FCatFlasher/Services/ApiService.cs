@@ -75,6 +75,30 @@ namespace FCatFlasher.Services
         }
 
 /// <summary>
+/// Записує заміну плати або MCU на сервері (fcat: POST /api/board-replacements).
+/// Сервер оновлює реєстрацію плати й коробку, в якій вона лежить, і зберігає історію заміни.
+/// </summary>
+        public void ReplaceBoard(
+            string userId,
+            string userPhone,
+            string oldSerial,
+            string newSerial,
+            string mcuId,
+            string mcuName)
+        {
+            Post(
+                "api/board-replacements",
+                new BoardReplacementRequest(
+                    userId,
+                    userPhone,
+                    oldSerial,
+                    newSerial,
+                    mcuId,
+                    mcuName,
+                    Environment.MachineName));
+        }
+
+/// <summary>
 /// Надсилає звіт заповненої виробничої коробки.
 /// </summary>
         public void AddBoxReport(string userId, string userPhone, BoxReport report)
@@ -420,6 +444,15 @@ namespace FCatFlasher.Services
             string FirmwarePath,
             string FirmwareChecksumSha256,
             string RegistrationType,
+            string StationName);
+
+        private sealed record BoardReplacementRequest(
+            string UserId,
+            string UserPhone,
+            string OldSerial,
+            string NewSerial,
+            string McuId,
+            string McuName,
             string StationName);
 
         private sealed record BoxReportRequest(

@@ -2731,11 +2731,23 @@ MainViewModelHelpers.ShowTestErrorDialog,
             string serial = GetCurrentBoardSerial();
             string mcuId = GetCurrentMcuId();
             string mcuName = GetCurrentMcuName();
+            PendingBoxReplacement? replacement = _pendingBoxReplacement;
             try
             {
-                await Task.Run(() => _apiService.AddDeviceRegistration(
-                    _currentUser.Id, _currentUser.Username, serial, mcuId, mcuName,
-                    string.Empty, string.Empty, string.Empty, TestRegistrationType));
+                if (replacement != null)
+                {
+                    // Replaced MCU: the server updates the board's own registration and keeps
+                    // the history, instead of a separate TEST record.
+                    await Task.Run(() => _apiService.ReplaceBoard(
+                        _currentUser.Id, _currentUser.Username, replacement.SerialNumber,
+                        replacement.SerialNumber, mcuId, mcuName));
+                }
+                else
+                {
+                    await Task.Run(() => _apiService.AddDeviceRegistration(
+                        _currentUser.Id, _currentUser.Username, serial, mcuId, mcuName,
+                        string.Empty, string.Empty, string.Empty, TestRegistrationType));
+                }
             }
             catch (Exception ex)
             {
