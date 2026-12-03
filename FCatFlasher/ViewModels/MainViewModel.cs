@@ -353,6 +353,20 @@ namespace FCatFlasher.ViewModels
             }
         }
 
+        private bool _fastRdp = true;
+        /// <summary>Швидкий RDP 0xBB (налаштування): прямий запис FLASH_OPTR замість sendOptionBytesCmd.</summary>
+        public bool FastRdp
+        {
+            get => _fastRdp;
+            set
+            {
+                _fastRdp = value;
+                OnPropertyChanged();
+                _firmwareService.FastRdp = value;
+                SaveSettings();
+            }
+        }
+
         private string _apiBaseUrl = "";
         public string ApiBaseUrl
         {
@@ -2876,6 +2890,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             ReworkOrderId = settings.ReworkOrderId;
             TestFirmwareDirectory = settings.TestFirmwareDirectory;
             ApiBaseUrl = settings.ApiBaseUrl;
+            FastRdp = settings.FastRdp;
         }
 
         /// <summary>
@@ -2897,7 +2912,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 C0FirmwarePath = C0FirmwarePath,
                 ReworkOrderId = ReworkOrderId,
                 TestFirmwareDirectory = TestFirmwareDirectory,
-                ApiBaseUrl = ApiBaseUrl
+                ApiBaseUrl = ApiBaseUrl,
+                FastRdp = FastRdp
             });
         }
 

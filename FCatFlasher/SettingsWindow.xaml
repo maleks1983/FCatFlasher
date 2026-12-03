@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Налаштування"
-        Height="350"
         Width="620"
+        SizeToContent="Height"
         WindowStartupLocation="CenterOwner">
 
     <StackPanel Margin="15">
@@ -41,6 +41,12 @@
 
         </StackPanel>
 
+        <CheckBox Margin="0,0,0,16"
+                  IsChecked="{Binding FastRdp}">
+            <TextBlock TextWrapping="Wrap"
+                       Text="Швидкий RDP 0xBB (прямий запис option bytes, без перепідключення)"/>
+        </CheckBox>
+
         <TextBlock Text="Spring Boot API URL"/>
 
         <TextBox Height="25"
@@ -49,7 +55,8 @@
                  Text="{Binding ApiBaseUrl, UpdateSourceTrigger=PropertyChanged}"/>
 
         <TextBlock Foreground="Gray"
-                   Text="Зміна API URL застосовується після перезапуску." Height="89"/>
+                   Margin="0,0,0,16"
+                   Text="Зміна API URL застосовується після перезапуску."/>
         <Button Content="OK"
                 Width="96" RenderTransformOrigin="0.564,4.984" IsCancel="True" Height="29"/>
 

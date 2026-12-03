@@ -13,6 +13,27 @@ namespace FCatFlasher.Services
         private const uint FlashBaseAddress = 0x08000000;
         private const string RdpUnlockCommand = "-ob rdp=0xaa";
         private const string RdpProtectCommand = "-ob rdp=0xbb";
+        private const byte RdpLevel1 = 0xBB;
+        // STM32G0/C0 FLASH registers for the direct option-byte write (RM0444 / RM0490),
+        // the same "fast RDP" as in PCBTester.
+        private const uint FlashKeyrAddress = 0x40022008;
+        private const uint FlashOptKeyrAddress = 0x4002200C;
+        private const uint FlashSrAddress = 0x40022010;
+        private const uint FlashCrAddress = 0x40022014;
+        private const uint FlashOptrAddress = 0x40022020; // bits 7:0 = RDP level
+        private const uint FlashKey1 = 0x45670123;
+        private const uint FlashKey2 = 0xCDEF89AB;
+        private const uint FlashOptKey1 = 0x08192A3B;
+        private const uint FlashOptKey2 = 0x4C5D6E7F;
+        private const uint FlashCrLock = 1u << 31;
+        private const uint FlashCrOptLock = 1u << 30;
+        private const uint FlashCrOblLaunch = 1u << 27;
+        private const uint FlashCrOptStrt = 1u << 17;
+        private const uint FlashSrBsy1 = 1u << 16;
+        // OPTVERR, RDERR, FASTERR, MISERR, PGSERR, SIZERR, PGAERR, WRPERR, PROGERR, OPERR.
+        private const uint FlashSrErrors = 0x0000C3FA;
+        private const uint FlashSrClearAll = FlashSrErrors | 1u; // + EOP
+        private const int FlashBusyTimeoutMs = 1000;
         private const int ApiInitialConnectionSettleDelayMs = 100;
         private const int ApiErrorSessionSettleDelayMs = 150;
         private const int ApiRetryConnectionSettleDelayMs = 150;
@@ -21,6 +42,13 @@ namespace FCatFlasher.Services
         public string LastConnectionError { get; private set; } = string.Empty;
         public string LastMcuName { get; private set; } = string.Empty;
         public CancellationToken RunCancellationToken { get; set; }
+
+        /// <summary>
+        /// Fast RDP 0xBB: FLASH_OPTR is written directly (unlock, OPTSTRT, OBL_LAUNCH) instead of
+        /// sendOptionBytesCmd, which reconnects and reads the option bytes back. Falls back to the
+        /// API if the direct write cannot start.
+        /// </summary>
+        public bool FastRdp { get; set; } = true;
 
         /// <summary>
         /// Р—С‡РёС‚СѓС” С‚РёРї MCU С‡РµСЂРµР· STM32CubeProgrammer API.
@@ -176,7 +204,7 @@ namespace FCatFlasher.Services
 
             string apiResult = await RunApi(
                 $"FLASH PRODUCTION FIRMWARE: {firmwarePath}",
-                api => FlashProductionFirmwareInSession(api, firmwarePath));
+                api => FlashProductionFirmwareInSession(api, firmwarePath, FastRdp));
 
             output.AppendLine(apiResult);
             return output.ToString();
@@ -212,7 +240,7 @@ namespace FCatFlasher.Services
                         return apiOutput.ToString();
                     }
 
-                    apiOutput.Append(FlashProductionFirmwareInSession(api, firmwarePath));
+                    apiOutput.Append(FlashProductionFirmwareInSession(api, firmwarePath, FastRdp));
                     return apiOutput.ToString();
                 });
 
@@ -231,7 +259,8 @@ namespace FCatFlasher.Services
 
         private static string FlashProductionFirmwareInSession(
             Stm32CubeProgrammerApi api,
-            string firmwarePath)
+            string firmwarePath,
+            bool fastRdp)
         {
             var apiOutput = new StringBuilder();
 
@@ -244,6 +273,28 @@ namespace FCatFlasher.Services
 
             apiOutput.AppendLine("=== SET RDP 0xBB ===");
 
+            if (fastRdp)
+            {
+                var fastTimer = System.Diagnostics.Stopwatch.StartNew();
+                int fastResult = FastSetRdp(api, RdpLevel1, out string detail);
+
+                if (fastResult == 0)
+                {
+                    // OBL_LAUNCH already reset the MCU: no reconnect and no separate reset.
+                    apiOutput.AppendLine($"RDP 0xBB (швидко): OK ({fastTimer.ElapsedMilliseconds} ms)");
+                    return apiOutput.ToString();
+                }
+
+                if (fastResult > 0)
+                {
+                    // Programming had started: do not repeat blindly, report it.
+                    apiOutput.AppendLine($"ERROR: RDP 0xBB (швидко): {detail}");
+                    return apiOutput.ToString();
+                }
+
+                apiOutput.AppendLine($"WARNING: швидкий RDP не виконано ({detail}); RDP через API.");
+            }
+
             int rdpResult = api.SendOptionBytesCommand(RdpProtectCommand);
             apiOutput.AppendLine(FormatApiResult("RDP 0xBB", rdpResult));
 
@@ -254,6 +305,116 @@ namespace FCatFlasher.Services
             apiOutput.Append(FormatApiResult("RESET", resetResult));
 
             return apiOutput.ToString();
+        }
+
+        /// <summary>
+        /// Writes the RDP byte of FLASH_OPTR (other option bits are kept), programs it with
+        /// OPTSTRT and launches the option-byte reload (OBL_LAUNCH resets the MCU).
+        /// Returns 0 on success; a negative code if it stopped before programming started
+        /// (safe to fall back to the API); a positive code if programming had started.
+        /// </summary>
+        private static int FastSetRdp(Stm32CubeProgrammerApi api, byte rdpLevel, out string detail)
+        {
+            if (!api.TryReadUInt32(FlashOptrAddress, out uint optr))
+            {
+                detail = "не вдалося прочитати FLASH_OPTR";
+                return -1;
+            }
+
+            if ((optr & 0xFF) == rdpLevel)
+            {
+                detail = "RDP вже встановлено";
+                return 0;
+            }
+
+            if (!WaitFlashIdle(api, out _))
+            {
+                detail = "FLASH зайнятий";
+                return -2;
+            }
+
+            if (!api.TryReadUInt32(FlashCrAddress, out uint cr))
+            {
+                detail = "не вдалося прочитати FLASH_CR";
+                return -3;
+            }
+
+            // Write the keys only while locked: a key write to an unlocked FLASH_CR locks it until reset.
+            if ((cr & FlashCrLock) != 0)
+            {
+                api.WriteUInt32(FlashKeyrAddress, FlashKey1);
+                api.WriteUInt32(FlashKeyrAddress, FlashKey2);
+                if (!api.TryReadUInt32(FlashCrAddress, out cr) || (cr & FlashCrLock) != 0)
+                {
+                    detail = "FLASH_CR не розблоковано";
+                    return -4;
+                }
+            }
+
+            if ((cr & FlashCrOptLock) != 0)
+            {
+                api.WriteUInt32(FlashOptKeyrAddress, FlashOptKey1);
+                api.WriteUInt32(FlashOptKeyrAddress, FlashOptKey2);
+                if (!api.TryReadUInt32(FlashCrAddress, out cr) || (cr & FlashCrOptLock) != 0)
+                {
+                    detail = "option bytes не розблоковано";
+                    return -5;
+                }
+            }
+
+            api.WriteUInt32(FlashSrAddress, FlashSrClearAll);
+
+            uint newOptr = (optr & 0xFFFFFF00u) | rdpLevel;
+            if (api.WriteUInt32(FlashOptrAddress, newOptr) != 0)
+            {
+                detail = "не вдалося записати FLASH_OPTR";
+                return -6;
+            }
+
+            // From here the option bytes are being reprogrammed.
+            // LOCK/OPTLOCK are set-only bits, so writing just OPTSTRT leaves them as they are.
+            if (api.WriteUInt32(FlashCrAddress, FlashCrOptStrt) != 0)
+            {
+                detail = "не вдалося запустити OPTSTRT";
+                return 1;
+            }
+
+            if (!WaitFlashIdle(api, out uint sr))
+            {
+                detail = $"FLASH зайнятий після OPTSTRT (SR=0x{sr:X8})";
+                return 2;
+            }
+
+            if ((sr & FlashSrErrors) != 0)
+            {
+                detail = $"помилка програмування option bytes (SR=0x{sr:X8}, OPTR=0x{newOptr:X8})";
+                return 3;
+            }
+
+            // Reloads option bytes and resets the MCU; the write itself may report an error
+            // because the target resets under the debugger, so its result is ignored.
+            api.WriteUInt32(FlashCrAddress, FlashCrOblLaunch);
+            detail = string.Empty;
+            return 0;
+        }
+
+        private static bool WaitFlashIdle(Stm32CubeProgrammerApi api, out uint sr)
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            sr = 0;
+
+            while (timer.ElapsedMilliseconds < FlashBusyTimeoutMs)
+            {
+                if (!api.TryReadUInt32(FlashSrAddress, out sr))
+                    return false;
+
+                if ((sr & FlashSrBsy1) == 0)
+                    return true;
+
+                Thread.Sleep(1);
+            }
+
+            return false;
         }
 
         private static int DownloadFirmware(
@@ -630,6 +791,47 @@ namespace FCatFlasher.Services
                 }
             }
 
+            /// <summary>Writes one 32-bit word (e.g. a FLASH register). Returns the API result code.</summary>
+            public int WriteUInt32(uint address, uint value)
+            {
+                lock (NativeLock)
+                {
+                    byte[] bytes = BitConverter.GetBytes(value);
+                    return WithApiWorkingDirectory(
+                        _apiLibDirectory,
+                        () => NativeMethods.WriteMemory(address, bytes, 4));
+                }
+            }
+
+            /// <summary>Reads one 32-bit word (e.g. a FLASH register). Returns false on API error.</summary>
+            public bool TryReadUInt32(uint address, out uint value)
+            {
+                lock (NativeLock)
+                {
+                    uint result = 0;
+                    bool ok = WithApiWorkingDirectory(
+                        _apiLibDirectory,
+                        () =>
+                        {
+                            if (NativeMethods.ReadMemory(address, out IntPtr data, 4) != 0 || data == IntPtr.Zero)
+                                return false;
+
+                            try
+                            {
+                                result = (uint)Marshal.ReadInt32(data);
+                                return true;
+                            }
+                            finally
+                            {
+                                NativeMethods.FreeLibraryMemory(data);
+                            }
+                        });
+
+                    value = result;
+                    return ok;
+                }
+            }
+
             public int SendOptionBytesCommand(string command)
             {
                 lock (NativeLock)
@@ -854,6 +1056,15 @@ namespace FCatFlasher.Services
                     uint skipErase,
                     uint verify,
                     [MarshalAs(UnmanagedType.LPWStr)] string binPath);
+
+                [DllImport(DllName, EntryPoint = "readMemory", CallingConvention = CallingConvention.Cdecl)]
+                public static extern int ReadMemory(uint address, out IntPtr data, uint size);
+
+                [DllImport(DllName, EntryPoint = "writeMemory", CallingConvention = CallingConvention.Cdecl)]
+                public static extern int WriteMemory(uint address, byte[] data, uint size);
+
+                [DllImport(DllName, EntryPoint = "freeLibraryMemory", CallingConvention = CallingConvention.Cdecl)]
+                public static extern void FreeLibraryMemory(IntPtr ptr);
 
                 [DllImport(DllName, EntryPoint = "sendOptionBytesCmd", CallingConvention = CallingConvention.Cdecl)]
                 public static extern int SendOptionBytesCmd(byte[] command);

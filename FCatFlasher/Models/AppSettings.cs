@@ -15,5 +15,7 @@
         public string ReworkOrderId { get; set; } = "";
         public string TestFirmwareDirectory { get; set; } = @"D:\";
         public string ApiBaseUrl { get; set; } = "http://localhost:8080";
+        /// <summary>Швидкий RDP 0xBB: прямий запис option bytes, без перепідключення (як у PCBTester).</summary>
+        public bool FastRdp { get; set; } = true;
     }
 }
