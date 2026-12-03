@@ -22,7 +22,7 @@ internal sealed class DiagnosticsParser
     private DiagnosticsProfile Profile(string report) => BoardType.Equals("FCAT2", StringComparison.OrdinalIgnoreCase) || (report.Contains("SER:", StringComparison.OrdinalIgnoreCase) && report.Contains("CRC:", StringComparison.OrdinalIgnoreCase)) ? Fcat2 : Fcat;
     private bool Validate(IReadOnlyDictionary<string, string> v, DiagnosticsProfile p)
     {
-        LastInvalidField = string.Empty; LastMcuSerial = Text(v, p.Serial).Trim().ToUpperInvariant(); LastSig = Number(v, p.Signature); if (LastSig <= 0 && p.OkSignature && IsOk(v, p.Signature)) LastSig = 1;
+        LastInvalidField = string.Empty; LastMcuSerial = NormalizeMcuSerial(Text(v, p.Serial)); LastSig = Number(v, p.Signature); if (LastSig <= 0 && p.OkSignature && IsOk(v, p.Signature)) LastSig = 1;
         if (LastSig <= 0) { LastInvalidField = p.Signature; return false; } if (string.IsNullOrWhiteSpace(LastMcuSerial)) { LastInvalidField = p.Serial; return false; }
         foreach (string f in p.Status) if (!IsOk(v, f)) { LastInvalidField = f; return false; }
         foreach (var f in p.Measurements) if (!Range(v, f.Key, f.Min, f.Max)) { LastInvalidField = f.Key; return false; } return true;
@@ -31,8 +31,11 @@ internal sealed class DiagnosticsParser
     {
         var result = new List<string>(); foreach (string line in report.Trim().Split('\n')) { string text = line.TrimEnd('\r'); string key = text.Split(':', 2)[0].Trim(); bool known = key.Equals(p.Serial, StringComparison.OrdinalIgnoreCase) || key.Equals(p.Signature, StringComparison.OrdinalIgnoreCase) || p.Status.Contains(key, StringComparer.OrdinalIgnoreCase) || p.Measurements.Any(x => x.Key.Equals(key, StringComparison.OrdinalIgnoreCase)); bool bad = known && !ValidField(v, p, key); if (bad && string.IsNullOrEmpty(LastInvalidField)) LastInvalidField = key; result.Add(bad ? text + " - ERR" : text); } return string.Join('\n', result);
     }
-    private static bool ValidField(IReadOnlyDictionary<string, string> v, DiagnosticsProfile p, string k) { if (k.Equals(p.Serial, StringComparison.OrdinalIgnoreCase)) return !string.IsNullOrWhiteSpace(Text(v, k)); if (k.Equals(p.Signature, StringComparison.OrdinalIgnoreCase)) return Number(v, k) > 0 || (p.OkSignature && IsOk(v, k)); if (p.Status.Contains(k, StringComparer.OrdinalIgnoreCase)) return IsOk(v, k); var f = p.Measurements.First(x => x.Key.Equals(k, StringComparison.OrdinalIgnoreCase)); return Range(v, k, f.Min, f.Max); }
+    private static bool ValidField(IReadOnlyDictionary<string, string> v, DiagnosticsProfile p, string k) { if (k.Equals(p.Serial, StringComparison.OrdinalIgnoreCase)) return !string.IsNullOrWhiteSpace(NormalizeMcuSerial(Text(v, k))); if (k.Equals(p.Signature, StringComparison.OrdinalIgnoreCase)) return Number(v, k) > 0 || (p.OkSignature && IsOk(v, k)); if (p.Status.Contains(k, StringComparer.OrdinalIgnoreCase)) return IsOk(v, k); var f = p.Measurements.First(x => x.Key.Equals(k, StringComparison.OrdinalIgnoreCase)); return Range(v, k, f.Min, f.Max); }
     private static Dictionary<string, string> Parse(string report) { var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); foreach (string line in report.Split('\n')) { string t = line.Trim(); int i = t.IndexOf(':'); if (i > 0) d[t[..i].Trim()] = t[(i + 1)..].Trim(); } return d; }
+    /// <summary>MCU serial as PCBTester stores it: letters and digits only, upper case ("fcat2-001" -> "FCAT2001").</summary>
+    private static string NormalizeMcuSerial(string serial) =>
+        new string(serial.Trim().Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
     private static string Text(IReadOnlyDictionary<string, string> v, string k) => v.TryGetValue(k, out string? x) ? x : string.Empty;
     private static int Number(IReadOnlyDictionary<string, string> v, string k) => int.TryParse(Text(v, k), out int x) ? x : 0;
     private static bool IsOk(IReadOnlyDictionary<string, string> v, string k) => Text(v, k).Equals("OK", StringComparison.OrdinalIgnoreCase);

@@ -1,0 +1,21 @@
+name: build
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build
+        run: dotnet build FCatFlasher/FCatFlasher.csproj -c Release
+      - name: Build tests
+        run: dotnet build FCatFlasher/Tests/FCatFlasher.Tests.csproj -c Release -o tests-out
+      - name: Run tests
+        run: dotnet tests-out/FCatFlasher.Tests.dll
