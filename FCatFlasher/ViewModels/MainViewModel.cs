@@ -2481,9 +2481,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
         private void LoadTodayCountersFromLocalDatabase()
         {
-            _testedToday = _localDatabaseService.CountPendingDeviceRegistrationsFrom(DateTime.Now, TestRegistrationType);
-            _flashedToday = _localDatabaseService.CountPendingDeviceRegistrationsFrom(DateTime.Now, ProductionRegistrationType);
-            _reflashedToday = _localDatabaseService.CountPendingReworksFrom(DateTime.Now);
+            // Only this operator's boards, as on the server (other operators may use this PC too).
+            _testedToday = _localDatabaseService.CountPendingDeviceRegistrationsFrom(DateTime.Now, TestRegistrationType, _currentUser.Id);
+            _flashedToday = _localDatabaseService.CountPendingDeviceRegistrationsFrom(DateTime.Now, ProductionRegistrationType, _currentUser.Id);
+            _reflashedToday = _localDatabaseService.CountPendingReworksFrom(DateTime.Now, _currentUser.Id);
         }
 
         private void ResetTodayCounters()
@@ -2731,11 +2732,23 @@ MainViewModelHelpers.ShowTestErrorDialog,
             string serial = GetCurrentBoardSerial();
             string mcuId = GetCurrentMcuId();
             string mcuName = GetCurrentMcuName();
+            PendingBoxReplacement? replacement = _pendingBoxReplacement;
             try
             {
-                await Task.Run(() => _apiService.AddDeviceRegistration(
-                    _currentUser.Id, serial, mcuId, mcuName,
-                    string.Empty, string.Empty, string.Empty, TestRegistrationType));
+                if (replacement != null)
+                {
+                    // Replaced MCU: the server updates the board's own registration and keeps
+                    // the history, instead of a separate TEST record.
+                    await Task.Run(() => _apiService.ReplaceBoard(
+                        _currentUser.Id, _currentUser.Username, replacement.SerialNumber,
+                        replacement.SerialNumber, mcuId, mcuName));
+                }
+                else
+                {
+                    await Task.Run(() => _apiService.AddDeviceRegistration(
+                        _currentUser.Id, _currentUser.Username, serial, mcuId, mcuName,
+                        string.Empty, string.Empty, string.Empty, TestRegistrationType));
+                }
             }
             catch (Exception ex)
             {

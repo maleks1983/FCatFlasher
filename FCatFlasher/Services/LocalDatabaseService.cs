@@ -896,7 +896,7 @@ namespace FCatFlasher.Services
 /// <summary>
 /// Рахує локальні реєстрації плат від дати за типом операції.
 /// </summary>
-        public int CountPendingDeviceRegistrationsFrom(DateTime from, string registrationType)
+        public int CountPendingDeviceRegistrationsFrom(DateTime from, string registrationType, string userId)
         {
             using var connection = OpenConnection();
             using var command = connection.CreateCommand();
@@ -906,11 +906,13 @@ namespace FCatFlasher.Services
                 SELECT COUNT(*)
                 FROM pending_device_registrations
                 WHERE created_at_ticks >= $fromTicks
-                  AND registration_type = $registrationType;
+                  AND registration_type = $registrationType
+                  AND user_id = $userId;
                 """;
 
             command.Parameters.AddWithValue("$fromTicks", from.Date.Ticks);
             command.Parameters.AddWithValue("$registrationType", registrationType);
+            command.Parameters.AddWithValue("$userId", userId);
 
             return Convert.ToInt32(command.ExecuteScalar());
         }
@@ -918,7 +920,7 @@ namespace FCatFlasher.Services
 /// <summary>
 /// Рахує локальні rework-записи від заданої дати.
 /// </summary>
-        public int CountPendingReworksFrom(DateTime from)
+        public int CountPendingReworksFrom(DateTime from, string userId)
         {
             using var connection = OpenConnection();
             using var command = connection.CreateCommand();
@@ -927,10 +929,12 @@ namespace FCatFlasher.Services
                 """
                 SELECT COUNT(*)
                 FROM pending_rework_registrations
-                WHERE created_at_ticks >= $fromTicks;
+                WHERE created_at_ticks >= $fromTicks
+                  AND user_id = $userId;
                 """;
 
             command.Parameters.AddWithValue("$fromTicks", from.Date.Ticks);
+            command.Parameters.AddWithValue("$userId", userId);
 
             return Convert.ToInt32(command.ExecuteScalar());
         }
@@ -959,6 +963,19 @@ namespace FCatFlasher.Services
 /// <summary>
 /// Відправляє локальні реєстрації плат і видаляє успішно синхронізовані.
 /// </summary>
+        /// <summary>
+        /// Phone (login) of the operator who created a queued record. The server identifies the
+        /// operator by phone, so a record sent later, while another operator is logged in, stays
+        /// with the one who did the work. Empty if that user never logged in on this station.
+        /// </summary>
+        private static string CachedUserPhone(SqliteConnection connection, string userId)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT username FROM cached_users WHERE user_id = $userId LIMIT 1;";
+            command.Parameters.AddWithValue("$userId", userId);
+            return command.ExecuteScalar() as string ?? string.Empty;
+        }
+
         private void SyncPendingDevices(ApiService apiService, List<string> errors)
         {
             var pending = new List<(int Id, string UserId, string SerialNumber, string McuId,
@@ -1002,6 +1019,7 @@ namespace FCatFlasher.Services
                 {
                     apiService.AddDeviceRegistration(
                         item.UserId,
+                        CachedUserPhone(connection, item.UserId),
                         item.SerialNumber,
                         item.McuId,
                         item.McuName,
@@ -1062,6 +1080,7 @@ namespace FCatFlasher.Services
                 {
                     apiService.AddBoxReport(
                         item.UserId,
+                        CachedUserPhone(connection, item.UserId),
                         new BoxReport
                         {
                             BoxNumber = item.BoxNumber,
@@ -1129,6 +1148,7 @@ namespace FCatFlasher.Services
                 {
                     apiService.AddReworkRegistration(
                         item.UserId,
+                        CachedUserPhone(connection, item.UserId),
                         item.OrderId,
                         item.SerialNumber,
                         item.ProductName,
