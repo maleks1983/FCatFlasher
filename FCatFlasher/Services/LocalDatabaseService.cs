@@ -896,7 +896,7 @@ namespace FCatFlasher.Services
 /// <summary>
 /// Рахує локальні реєстрації плат від дати за типом операції.
 /// </summary>
-        public int CountPendingDeviceRegistrationsFrom(DateTime from, string registrationType)
+        public int CountPendingDeviceRegistrationsFrom(DateTime from, string registrationType, string userId)
         {
             using var connection = OpenConnection();
             using var command = connection.CreateCommand();
@@ -906,11 +906,13 @@ namespace FCatFlasher.Services
                 SELECT COUNT(*)
                 FROM pending_device_registrations
                 WHERE created_at_ticks >= $fromTicks
-                  AND registration_type = $registrationType;
+                  AND registration_type = $registrationType
+                  AND user_id = $userId;
                 """;
 
             command.Parameters.AddWithValue("$fromTicks", from.Date.Ticks);
             command.Parameters.AddWithValue("$registrationType", registrationType);
+            command.Parameters.AddWithValue("$userId", userId);
 
             return Convert.ToInt32(command.ExecuteScalar());
         }
@@ -918,7 +920,7 @@ namespace FCatFlasher.Services
 /// <summary>
 /// Рахує локальні rework-записи від заданої дати.
 /// </summary>
-        public int CountPendingReworksFrom(DateTime from)
+        public int CountPendingReworksFrom(DateTime from, string userId)
         {
             using var connection = OpenConnection();
             using var command = connection.CreateCommand();
@@ -927,10 +929,12 @@ namespace FCatFlasher.Services
                 """
                 SELECT COUNT(*)
                 FROM pending_rework_registrations
-                WHERE created_at_ticks >= $fromTicks;
+                WHERE created_at_ticks >= $fromTicks
+                  AND user_id = $userId;
                 """;
 
             command.Parameters.AddWithValue("$fromTicks", from.Date.Ticks);
+            command.Parameters.AddWithValue("$userId", userId);
 
             return Convert.ToInt32(command.ExecuteScalar());
         }

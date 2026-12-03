@@ -2481,9 +2481,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
         private void LoadTodayCountersFromLocalDatabase()
         {
-            _testedToday = _localDatabaseService.CountPendingDeviceRegistrationsFrom(DateTime.Now, TestRegistrationType);
-            _flashedToday = _localDatabaseService.CountPendingDeviceRegistrationsFrom(DateTime.Now, ProductionRegistrationType);
-            _reflashedToday = _localDatabaseService.CountPendingReworksFrom(DateTime.Now);
+            // Only this operator's boards, as on the server (other operators may use this PC too).
+            _testedToday = _localDatabaseService.CountPendingDeviceRegistrationsFrom(DateTime.Now, TestRegistrationType, _currentUser.Id);
+            _flashedToday = _localDatabaseService.CountPendingDeviceRegistrationsFrom(DateTime.Now, ProductionRegistrationType, _currentUser.Id);
+            _reflashedToday = _localDatabaseService.CountPendingReworksFrom(DateTime.Now, _currentUser.Id);
         }
 
         private void ResetTodayCounters()

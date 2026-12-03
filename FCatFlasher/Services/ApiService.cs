@@ -190,7 +190,8 @@ namespace FCatFlasher.Services
         {
             string fromText = Uri.EscapeDataString(from.Date.ToString("O"));
             string typeText = Uri.EscapeDataString(registrationType);
-            var response = Get<CountResponse>($"api/device-registrations/count?from={fromText}&type={typeText}");
+            // mine=true: only the logged-in operator's boards (an older server ignores it).
+            var response = Get<CountResponse>($"api/device-registrations/count?from={fromText}&type={typeText}&mine=true");
 
             return response?.Count ?? 0;
         }
