@@ -2734,7 +2734,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             try
             {
                 await Task.Run(() => _apiService.AddDeviceRegistration(
-                    _currentUser.Id, serial, mcuId, mcuName,
+                    _currentUser.Id, _currentUser.Username, serial, mcuId, mcuName,
                     string.Empty, string.Empty, string.Empty, TestRegistrationType));
             }
             catch (Exception ex)

@@ -50,6 +50,7 @@ namespace FCatFlasher.Services
 /// </summary>
         public void AddDeviceRegistration(
             string userId,
+            string userPhone,
             string serialNumber,
             string mcuId,
             string mcuName,
@@ -62,6 +63,7 @@ namespace FCatFlasher.Services
                 "api/device-registrations",
                 new DeviceRegistrationRequest(
                     userId,
+                    userPhone,
                     serialNumber,
                     mcuId,
                     mcuName,
@@ -75,12 +77,13 @@ namespace FCatFlasher.Services
 /// <summary>
 /// Надсилає звіт заповненої виробничої коробки.
 /// </summary>
-        public void AddBoxReport(string userId, BoxReport report)
+        public void AddBoxReport(string userId, string userPhone, BoxReport report)
         {
             Post(
                 "api/box-reports",
                 new BoxReportRequest(
                     userId,
+                    userPhone,
                     report.BoxNumber,
                     report.Quantity,
                     report.FirmwareName,
@@ -95,6 +98,7 @@ namespace FCatFlasher.Services
 /// </summary>
         public void AddReworkRegistration(
             string userId,
+            string userPhone,
             string orderId,
             string serialNumber,
             string productName,
@@ -109,6 +113,7 @@ namespace FCatFlasher.Services
                 "api/rework-registrations",
                 new ReworkRegistrationRequest(
                     userId,
+                    userPhone,
                     orderId,
                     serialNumber,
                     productName,
@@ -404,8 +409,10 @@ namespace FCatFlasher.Services
             string FullName,
             string? Token);
 
+        // UserPhone identifies the operator on the server; UserId is kept for older servers.
         private sealed record DeviceRegistrationRequest(
             string UserId,
+            string UserPhone,
             string SerialNumber,
             string McuId,
             string McuName,
@@ -417,6 +424,7 @@ namespace FCatFlasher.Services
 
         private sealed record BoxReportRequest(
             string UserId,
+            string UserPhone,
             int BoxNumber,
             int Quantity,
             string FirmwareName,
@@ -427,6 +435,7 @@ namespace FCatFlasher.Services
 
         private sealed record ReworkRegistrationRequest(
             string UserId,
+            string UserPhone,
             string OrderId,
             string SerialNumber,
             string ProductName,
