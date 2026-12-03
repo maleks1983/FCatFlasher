@@ -189,6 +189,7 @@ namespace FCatFlasher.Services
             EnsureColumn(connection, "pending_device_registrations", "is_synced", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(connection, "pending_box_reports", "is_synced", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(connection, "pending_rework_registrations", "is_synced", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(connection, "cached_users", "last_login_ticks", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(connection, "pending_device_registrations", "revision", "INTEGER NOT NULL DEFAULT 1");
             EnsureColumn(connection, "pending_box_reports", "revision", "INTEGER NOT NULL DEFAULT 1");
             EnsureColumn(connection, "pending_rework_registrations", "revision", "INTEGER NOT NULL DEFAULT 1");
@@ -240,31 +241,24 @@ namespace FCatFlasher.Services
             migrateCommand.Transaction = transaction;
             migrateCommand.CommandText =
                 """
+                -- Only this operator's own records follow a change of their user id.
+                -- Records of other operators are no longer re-assigned to whoever logs in.
                 UPDATE pending_device_registrations
                 SET user_id = $userId
                 WHERE user_id IN (
                     SELECT user_id FROM cached_users WHERE lower(username) = lower($username)
-                )
-                OR NOT EXISTS (
-                    SELECT 1 FROM cached_users WHERE cached_users.user_id = pending_device_registrations.user_id
                 );
 
                 UPDATE pending_box_reports
                 SET user_id = $userId
                 WHERE user_id IN (
                     SELECT user_id FROM cached_users WHERE lower(username) = lower($username)
-                )
-                OR NOT EXISTS (
-                    SELECT 1 FROM cached_users WHERE cached_users.user_id = pending_box_reports.user_id
                 );
 
                 UPDATE pending_rework_registrations
                 SET user_id = $userId
                 WHERE user_id IN (
                     SELECT user_id FROM cached_users WHERE lower(username) = lower($username)
-                )
-                OR NOT EXISTS (
-                    SELECT 1 FROM cached_users WHERE cached_users.user_id = pending_rework_registrations.user_id
                 );
                 """;
             migrateCommand.Parameters.AddWithValue("$userId", user.Id);
@@ -276,13 +270,15 @@ namespace FCatFlasher.Services
 
             command.CommandText =
                 """
-                INSERT INTO cached_users (user_id, username, full_name, password_hash)
-                VALUES ($userId, $username, $fullName, $passwordHash)
+                INSERT INTO cached_users (user_id, username, full_name, password_hash, last_login_ticks)
+                VALUES ($userId, $username, $fullName, $passwordHash, $now)
                 ON CONFLICT(username) DO UPDATE SET
                     user_id = excluded.user_id,
                     full_name = excluded.full_name,
-                    password_hash = excluded.password_hash;
+                    password_hash = excluded.password_hash,
+                    last_login_ticks = excluded.last_login_ticks;
                 """;
+            command.Parameters.AddWithValue("$now", DateTime.Now.Ticks);
 
             command.Parameters.AddWithValue("$userId", user.Id);
             command.Parameters.AddWithValue("$username", user.Username);
@@ -321,13 +317,34 @@ namespace FCatFlasher.Services
             if (!PasswordHasher.Verify(password, passwordHash))
                 return null;
 
-            return new CurrentUser
+            var user = new CurrentUser
             {
                 Id = reader.GetString(0),
                 Username = reader.GetString(1),
                 FullName = reader.GetString(2),
                 IsOffline = true
             };
+            reader.Close();
+
+            using var touch = connection.CreateCommand();
+            touch.CommandText = "UPDATE cached_users SET last_login_ticks = $now WHERE user_id = $userId;";
+            touch.Parameters.AddWithValue("$now", DateTime.Now.Ticks);
+            touch.Parameters.AddWithValue("$userId", user.Id);
+            touch.ExecuteNonQuery();
+
+            return user;
+        }
+
+/// <summary>
+/// Телефон останнього оператора, що входив на цьому ПК (підставляється у вікні входу).
+/// </summary>
+        public string GetLastUsername()
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                "SELECT username FROM cached_users ORDER BY last_login_ticks DESC LIMIT 1;";
+            return command.ExecuteScalar() as string ?? string.Empty;
         }
 
 /// <summary>

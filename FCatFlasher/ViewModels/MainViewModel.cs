@@ -801,11 +801,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
         {
             if (_loadingData || IsBusy)
                 return;
-            if (_currentUser.IsOffline)
-            {
-                Log += "SYNC ERROR: користувач увійшов offline. Увійдіть через API і повторіть синхронізацію.\n";
+            if (_currentUser.IsOffline && !await TryGoOnlineAsync())
                 return;
-            }
 
             _loadingData = true;
             IsBusy = true;
@@ -826,6 +823,32 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 _loadingData = false;
                 IsBusy = false;
             }
+        }
+
+        /// <summary>
+        /// Offline session (logged in by the credentials remembered on this PC): logs in to the
+        /// server again with them, so the local queue can be sent.
+        /// </summary>
+        private async Task<bool> TryGoOnlineAsync()
+        {
+            try
+            {
+                if (!await Task.Run(_apiService.TryReconnect))
+                {
+                    Log += "SYNC ERROR: сервер не прийняв пароль. Перезапустіть програму й увійдіть знову.\n";
+                    return false;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log += "SYNC ERROR: сервер досі недоступний (" + ex.Message + ").\n";
+                return false;
+            }
+
+            _currentUser.IsOffline = false;
+            OnPropertyChanged(nameof(CurrentUserName));
+            Log += "=== ONLINE: з’єднання із сервером відновлено ===\n";
+            return true;
         }
 
         /// <summary>
@@ -2865,6 +2888,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
         private void LoadSettings()
         {
             var settings = _settingsService.Load();
+            if (_settingsService.LastLoadError != null)
+                Log += "SETTINGS WARNING: settings.json не прочитано (" + _settingsService.LastLoadError +
+                       "); використано резервну копію. Перевірте налаштування.\n";
 
             SelectedComPort = settings.SelectedComPort;
             FirmwarePath = settings.FirmwarePath;

@@ -27,6 +27,7 @@ internal static class Program
             {
                 await Test("diagnostics framing and duplicate END", TestDiagnostics);
                 await Test("FCAT2 diagnostics profile", TestFcat2Diagnostics);
+                await Test("expired login is renewed once, other errors are reported", TestApiRelogin);
                 await Test("firmware filename compatibility in both directions", TestCompatibility);
                 await Test("missing rework serial is counted for every board", TestMissingReworkSerialCounter);
                 await Test("missing rework serial creates separate database rows", TestMissingReworkSerialDatabaseRows);
@@ -618,6 +619,45 @@ internal static class Program
     private static void Set(object target, string name, object value) => Field(target, name).SetValue(target, value);
     private static object? Invoke(object target, string name, params object[] args) =>
         target.GetType().GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(target, args);
+
+    private static Task TestApiRelogin()
+    {
+        var requests = new List<string>();
+        bool loggedInAgain = false;
+        var api = new ApiService("http://test.invalid/", new ResponseHandler(request =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            requests.Add(path);
+            if (path == "/api/auth/login")
+            {
+                loggedInAgain = requests.Count > 1;
+                return Json("{\"id\":1,\"username\":\"380501112233\",\"fullName\":\"Op\",\"token\":\"t\"}");
+            }
+            if (path == "/api/box-reports")
+                return loggedInAgain ? Json("[]") : new HttpResponseMessage(HttpStatusCode.Unauthorized);
+            return new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        }));
+
+        Check(api.Login("380501112233", "secret") != null, "Login failed");
+        Check(api.LoadBoxReports().Count == 0, "Box reports after re-login");
+        Check(requests.SequenceEqual(["/api/auth/login", "/api/box-reports", "/api/auth/login", "/api/box-reports"]),
+            "401 did not trigger exactly one re-login: " + string.Join(", ", requests));
+
+        bool reported = false;
+        try { api.CountDeviceRegistrationsFrom(DateTime.Today, "PRODUCTION"); }
+        catch (HttpRequestException) { reported = true; }
+        Check(reported, "HTTP 500 was shown as a zero counter");
+        return Task.CompletedTask;
+
+        static HttpResponseMessage Json(string body) =>
+            new(HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+    }
+
+    private sealed class ResponseHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(respond(request));
+    }
 
     private sealed class Handler(Func<HttpRequestMessage, Task> onRequest, Func<HttpRequestMessage, string>? body = null) : HttpMessageHandler
     {

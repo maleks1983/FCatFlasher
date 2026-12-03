@@ -462,6 +462,7 @@ namespace FCatFlasher.Services
                             string apiDllPath = Path.Combine(apiLibDirectory, "CubeProgrammer_API.dll");
                             string pathInfo = $"API path: {apiLibDirectory}; CubeProgrammer_API.dll exists: {File.Exists(apiDllPath)}";
 
+                            CrashLog.Trace("native getStLinkList");
                             int count = NativeMethods.GetStLinkList(out IntPtr stLinkList, shared: 0);
 
                             if (count <= 0 || stLinkList == IntPtr.Zero)
@@ -557,7 +558,9 @@ namespace FCatFlasher.Services
                             parameters.Shared = shared;
 
                             
+                            CrashLog.Trace($"native connectStLink mode={GetConnectModeName(mode)} shared={shared}");
                             int result = NativeMethods.ConnectStLink(parameters);
+                            CrashLog.Trace($"native connectStLink -> {result}");
                             output.Append($"{GetConnectModeName(mode)}/shared={shared}:{result}; ");
 
                             if (result == 0)
@@ -617,6 +620,7 @@ namespace FCatFlasher.Services
 
             public int DownloadFile(string firmwarePath, uint address, bool skipErase, bool verify)
             {
+                CrashLog.Trace($"native downloadFile {Path.GetFileName(firmwarePath)}");
                 lock (NativeLock)
                 {
                     return WithApiWorkingDirectory(
@@ -632,6 +636,7 @@ namespace FCatFlasher.Services
 
             public int SendOptionBytesCommand(string command)
             {
+                CrashLog.Trace("native sendOptionBytesCmd " + command);
                 lock (NativeLock)
                 {
                     return WithApiWorkingDirectory(
@@ -646,6 +651,7 @@ namespace FCatFlasher.Services
 
             public int Reset()
             {
+                CrashLog.Trace("native reset");
                 lock (NativeLock)
                 {
                     return WithApiWorkingDirectory(
@@ -656,6 +662,7 @@ namespace FCatFlasher.Services
 
             public void Dispose()
             {
+                CrashLog.Trace("native disconnect / deleteInterfaceList");
                 if (_connected)
                 {
                     lock (NativeLock)
