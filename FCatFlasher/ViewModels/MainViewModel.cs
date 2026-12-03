@@ -367,6 +367,20 @@ namespace FCatFlasher.ViewModels
             }
         }
 
+        private int _fixturePwm;
+        /// <summary>PWM стенда (налаштування): SIG / PWM у звіті тесту має бути в межах ±50. 0 — не перевіряти.</summary>
+        public int FixturePwm
+        {
+            get => _fixturePwm;
+            set
+            {
+                _fixturePwm = Math.Max(0, value);
+                OnPropertyChanged();
+                _diagnosticsParser.FixturePwm = _fixturePwm;
+                SaveSettings();
+            }
+        }
+
         private string _apiBaseUrl = "";
         public string ApiBaseUrl
         {
@@ -2891,6 +2905,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             TestFirmwareDirectory = settings.TestFirmwareDirectory;
             ApiBaseUrl = settings.ApiBaseUrl;
             FastRdp = settings.FastRdp;
+            FixturePwm = settings.FixturePwm;
         }
 
         /// <summary>
@@ -2913,7 +2928,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 ReworkOrderId = ReworkOrderId,
                 TestFirmwareDirectory = TestFirmwareDirectory,
                 ApiBaseUrl = ApiBaseUrl,
-                FastRdp = FastRdp
+                FastRdp = FastRdp,
+                FixturePwm = FixturePwm
             });
         }
 

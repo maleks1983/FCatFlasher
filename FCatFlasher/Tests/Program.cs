@@ -27,6 +27,7 @@ internal static class Program
             {
                 await Test("diagnostics framing and duplicate END", TestDiagnostics);
                 await Test("FCAT2 diagnostics profile", TestFcat2Diagnostics);
+                await Test("fixture PWM from settings is checked within +-50", TestFixturePwm);
                 await Test("firmware filename compatibility in both directions", TestCompatibility);
                 await Test("missing rework serial is counted for every board", TestMissingReworkSerialCounter);
                 await Test("missing rework serial creates separate database rows", TestMissingReworkSerialDatabaseRows);
@@ -127,6 +128,38 @@ internal static class Program
         Check(parser.ProcessLine("SER: fcat2-001") == null, "Invalid FCAT2 report completed early");
         Check(parser.ProcessLine("DIAGNOSTICS REPORT END") == false, "Incomplete FCAT2 report accepted");
         Check(parser.LastInvalidField == "CRC", "FCAT2 invalid field was not reported");
+        return Task.CompletedTask;
+    }
+
+    private static Task TestFixturePwm()
+    {
+        bool? Run(int fixturePwm, string sig)
+        {
+            var parser = new DiagnosticsParser { FixturePwm = fixturePwm };
+            bool? result = null;
+            foreach (string line in Report)
+                result = parser.ProcessLine(line.StartsWith("SIG:") ? "SIG: " + sig : line);
+            return result;
+        }
+
+        Check(Run(0, "1") == true, "Without a fixture PWM a non-zero SIG must pass");
+        Check(Run(1500, "1540") == true, "SIG within +50 rejected");
+        Check(Run(1500, "1450") == true, "SIG within -50 rejected");
+        Check(Run(1500, "1551") == false, "SIG above +50 accepted");
+        Check(Run(1500, "1") == false, "SIG far from the fixture PWM accepted");
+
+        var fcat2 = new DiagnosticsParser { BoardType = "FCAT2", FixturePwm = 1600 };
+        string[] report =
+        [
+            "DIAGNOSTICS REPORT BEGIN", "CRC: OK", "SER: fcat2-001",
+            "I2C_IO: OK", "ACC_IC: OK", "SW: OK", "BUZ: OK",
+            "OUT_HS: OK", "OUT_LS: OK", "OUT_TV: OK", "EXT: OK",
+            "BAT: 3250", "LED_R: 1700", "LED_G: 2000",
+            "LED_Y: 2050", "PWM: 1700", "DIAGNOSTICS REPORT END"
+        ];
+        bool? fcat2Result = null;
+        foreach (string line in report) fcat2Result = fcat2.ProcessLine(line);
+        Check(fcat2Result == false && fcat2.LastInvalidField == "PWM", "FCAT2 PWM outside +-50 accepted");
         return Task.CompletedTask;
     }
 

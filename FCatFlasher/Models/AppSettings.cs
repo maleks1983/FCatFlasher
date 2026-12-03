@@ -17,5 +17,7 @@
         public string ApiBaseUrl { get; set; } = "http://localhost:8080";
         /// <summary>Швидкий RDP 0xBB: прямий запис option bytes, без перепідключення (як у PCBTester).</summary>
         public bool FastRdp { get; set; } = true;
+        /// <summary>PWM стенда: SIG (FCAT) / PWM (FCAT2) у звіті має бути в межах ±50. 0 — як раніше (SIG не нуль).</summary>
+        public int FixturePwm { get; set; }
     }
 }

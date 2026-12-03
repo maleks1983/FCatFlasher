@@ -47,6 +47,16 @@
                        Text="Швидкий RDP 0xBB (прямий запис option bytes, без перепідключення)"/>
         </CheckBox>
 
+        <TextBlock Text="PWM стенда (SIG / PWM у звіті, допуск ±50; 0 — SIG лише не нуль)"/>
+
+        <TextBox Width="100"
+                 Height="25"
+                 Margin="0,5,0,16"
+                 HorizontalAlignment="Left"
+                 VerticalContentAlignment="Center"
+                 ToolTip="Значення, яке генерує стенд. У звіті FCAT воно в полі SIG, у FCAT2 — у полі PWM."
+                 Text="{Binding FixturePwm, UpdateSourceTrigger=LostFocus}"/>
+
         <TextBlock Text="Spring Boot API URL"/>
 
         <TextBox Height="25"
