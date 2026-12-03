@@ -27,12 +27,12 @@ internal static class Program
             {
                 await Test("diagnostics framing and duplicate END", TestDiagnostics);
                 await Test("FCAT2 diagnostics profile", TestFcat2Diagnostics);
-                await Test("expired login is renewed once, other errors are reported", TestApiRelogin);
                 await Test("firmware filename compatibility in both directions", TestCompatibility);
                 await Test("missing rework serial is counted for every board", TestMissingReworkSerialCounter);
                 await Test("missing rework serial creates separate database rows", TestMissingReworkSerialDatabaseRows);
                 await Test("missing rework serial is derived from MCU serial", TestReworkSerialFromMcu);
                 await Test("revision migration preserves pending data", TestMigration);
+                await Test("expired login is renewed once, other errors are reported", TestApiRelogin);
                 await Test("device update during HTTP remains pending", () => TestRevision(false));
                 await Test("rework update during HTTP remains pending", () => TestRevision(true));
                 await Test("concurrent sync sends a pending row once", TestConcurrentSync);
@@ -620,6 +620,15 @@ internal static class Program
     private static object? Invoke(object target, string name, params object[] args) =>
         target.GetType().GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(target, args);
 
+    private sealed class Handler(Func<HttpRequestMessage, Task> onRequest, Func<HttpRequestMessage, string>? body = null) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await onRequest(request);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body?.Invoke(request) ?? "{}") };
+        }
+    }
+
     private static Task TestApiRelogin()
     {
         var requests = new List<string>();
@@ -657,15 +666,6 @@ internal static class Program
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             => Task.FromResult(respond(request));
-    }
-
-    private sealed class Handler(Func<HttpRequestMessage, Task> onRequest, Func<HttpRequestMessage, string>? body = null) : HttpMessageHandler
-    {
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            await onRequest(request);
-            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body?.Invoke(request) ?? "{}") };
-        }
     }
 
     private sealed class FakeSerial : SerialService
