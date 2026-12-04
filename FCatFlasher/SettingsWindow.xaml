@@ -4,6 +4,7 @@
         Title="Налаштування"
         Width="620"
         SizeToContent="Height"
+        ResizeMode="NoResize"
         WindowStartupLocation="CenterOwner">
 
     <StackPanel Margin="15">
@@ -13,33 +14,35 @@
         <StackPanel Orientation="Horizontal"
                     Margin="0,5,0,20">
 
-            <ComboBox Width="140"
+            <ComboBox MinWidth="140"
                       ItemsSource="{Binding ComPorts}"
                       SelectedItem="{Binding SelectedComPort}"/>
 
             <Button Content="Оновити"
-                    Width="90"
-                    Margin="30,0,0,0"
+                    Style="{StaticResource FieldButton}"
+                    Margin="8,0,0,0"
                     Command="{Binding RefreshComPortsCommand}"/>
 
         </StackPanel>
 
         <TextBlock Text="Папка тестових прошивок"/>
 
-        <StackPanel Orientation="Horizontal"
-                    Margin="0,5,0,12">
+        <Grid Margin="0,5,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
 
-            <TextBox Width="460"
-                     Height="25"
+            <TextBox MinHeight="28"
+                     Margin="0,0,8,0"
                      VerticalContentAlignment="Center"
                      Text="{Binding TestFirmwareDirectory, UpdateSourceTrigger=PropertyChanged}"/>
 
-            <Button Content="Обрати"
-                    Width="90"
-                    Margin="15,0,0,0"
+            <Button Grid.Column="1"
+                    Content="Обрати"
+                    Style="{StaticResource FieldButton}"
                     Command="{Binding BrowseTestFirmwareDirectoryCommand}"/>
-
-        </StackPanel>
+        </Grid>
 
         <CheckBox Margin="0,0,0,16"
                   IsChecked="{Binding FastRdp}">
@@ -50,7 +53,7 @@
         <TextBlock Text="PWM стенда (SIG / PWM у звіті, допуск ±50; 0 — SIG лише не нуль)"/>
 
         <TextBox Width="100"
-                 Height="25"
+                 MinHeight="28"
                  Margin="0,5,0,16"
                  HorizontalAlignment="Left"
                  VerticalContentAlignment="Center"
@@ -59,16 +62,19 @@
 
         <TextBlock Text="Spring Boot API URL"/>
 
-        <TextBox Height="25"
+        <TextBox MinHeight="28"
                  Margin="0,5,0,5"
                  VerticalContentAlignment="Center"
                  Text="{Binding ApiBaseUrl, UpdateSourceTrigger=PropertyChanged}"/>
 
         <TextBlock Foreground="Gray"
-                   Margin="0,0,0,16"
+                   Margin="0,0,0,0"
                    Text="Зміна API URL застосовується після перезапуску."/>
-        <Button Content="OK"
-                Width="96" RenderTransformOrigin="0.564,4.984" IsCancel="True" Height="29"/>
+
+        <!--  Settings are applied immediately; the button only closes the window (Enter / Esc).  -->
+        <StackPanel Style="{StaticResource DialogButtonPanel}">
+            <Button Style="{StaticResource DialogButton}" Content="Закрити" IsDefault="True" IsCancel="True"/>
+        </StackPanel>
 
     </StackPanel>
 

@@ -34,8 +34,7 @@
                 SelectedDate="{Binding ReportToDate}" />
 
             <Button
-                Width="100"
-                Height="28"
+                Style="{StaticResource FieldButton}"
                 Margin="0,0,12,0"
                 Click="RefreshButton_Click"
                 Content="Оновити" />

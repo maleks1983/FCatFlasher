@@ -4,5 +4,37 @@
              xmlns:local="clr-namespace:FCatFlasher">
     <Application.Resources>
 
+        <!--  Main window: large action buttons (cycle start, stop, test firmware ...).  -->
+        <Style x:Key="ActionButton" TargetType="Button">
+            <Setter Property="MinWidth" Value="150" />
+            <Setter Property="Height" Value="35" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Margin" Value="0,0,10,8" />
+        </Style>
+
+        <!--  Button next to a field ("Обрати", "Оновити").  -->
+        <Style x:Key="FieldButton" TargetType="Button">
+            <Setter Property="MinWidth" Value="90" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="10,2" />
+        </Style>
+
+        <!--
+            Dialog buttons, Windows standard: bottom right, primary action first, then "Скасувати";
+            same size; the primary one is IsDefault (Enter), "Скасувати" is IsCancel (Esc).
+        -->
+        <Style x:Key="DialogButton" TargetType="Button">
+            <Setter Property="MinWidth" Value="90" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="12,3" />
+            <Setter Property="Margin" Value="8,0,0,0" />
+        </Style>
+
+        <Style x:Key="DialogButtonPanel" TargetType="StackPanel">
+            <Setter Property="Orientation" Value="Horizontal" />
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="Margin" Value="0,16,0,0" />
+        </Style>
+
     </Application.Resources>
 </Application>

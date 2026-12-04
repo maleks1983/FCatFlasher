@@ -68,6 +68,8 @@ namespace FCatFlasher.ViewModels
         private bool _measureBoardCycleTime;
         private bool _singleProductionFlash;
         private bool _testOnlyMode;
+        // Test-only loop: the first board is already on the fixture; the next ones are awaited.
+        private bool _testOnlyBoardOnFixture;
         private bool _startRunTimerOnBoardDetected;
         private bool _startingFlashAfterSerial;
         private bool _retryingProductionBoard;
@@ -613,6 +615,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
                     _workMode = WorkMode.TestFirmware;
                     _testOnlyMode = true;
+                    _testOnlyBoardOnFixture = true;
                     _stlinkSelectedForRun = false;
                     ResetRunTimer();
                     StartRunTimer();
@@ -1089,13 +1092,27 @@ MainViewModelHelpers.ShowTestErrorDialog,
             return true;
         }
 
+        /// <summary>Replaces the board type dialog (tests: a modal window cannot be answered there).</summary>
+        internal Func<BoardType?>? BoardTypeSelector { get; set; }
+
         private bool SelectBoardType()
         {
-            var window = new BoardTypeWindow(_boardType) { Owner = Application.Current.MainWindow };
-            if (window.ShowDialog() != true)
-                return false;
+            if (BoardTypeSelector != null)
+            {
+                BoardType? selected = BoardTypeSelector();
+                if (selected == null)
+                    return false;
+                _boardType = selected.Value;
+            }
+            else
+            {
+                var window = new BoardTypeWindow(_boardType) { Owner = Application.Current.MainWindow };
+                if (window.ShowDialog() != true)
+                    return false;
 
-            _boardType = window.SelectedBoardType;
+                _boardType = window.SelectedBoardType;
+            }
+
             _diagnosticsParser.BoardType = _boardType.DisplayName();
             _testFirmwareService.BoardType = _boardType;
             Log += $"=== BOARD: {_boardType.DisplayName()} ===\n";
@@ -1308,8 +1325,13 @@ MainViewModelHelpers.ShowTestErrorDialog,
                     if (_workMode == WorkMode.Production || _workMode == WorkMode.Reflash)
                         SerialInputFocusRequested?.Invoke(false);
 
-                    if (_testOnlyMode)
+                    // Test-only runs in a loop until "Стоп": the first board is tested at once,
+                    // then each next one after it was put on the fixture (WaitBoardInserted).
+                    if (_testOnlyMode && _testOnlyBoardOnFixture)
+                    {
+                        _testOnlyBoardOnFixture = false;
                         await StartTest();
+                    }
                     else
                         await StartModeCycle();
                     cancellationToken.ThrowIfCancellationRequested();
@@ -1743,7 +1765,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             RunToken.ThrowIfCancellationRequested();
             if (_testOnlyMode)
             {
-                _cycleState = CycleState.Idle;
+                await WaitRemoveForNextTest();
                 return;
             }
             await StopTestAndWaitRemove();
@@ -2064,13 +2086,27 @@ MainViewModelHelpers.ShowTestErrorDialog,
         private async Task CompleteSuccessfulTestOnly()
         {
             await _stand.SendCommand("BUZZ_OK", BuzzerOkDelayMs);
-            _testOnlyMode = false;
 
             Status = "Test OK";
             ProgressValue = 100;
             Log += "Тестування завершено\n";
-            StopRunTimer();
-            _cycleState = CycleState.Idle;
+            Log += ">>> Заберіть плату зі стенда...\n";
+            await WaitRemoveForNextTest();
+        }
+
+        /// <summary>
+        /// Test-only loop: switches the fixture back to ST-LINK, waits until the board is removed
+        /// and restarts the cycle, which then waits for the next board. Runs until "Стоп".
+        /// </summary>
+        private async Task WaitRemoveForNextTest()
+        {
+            _cycleState = CycleState.WaitingRemove;
+
+            await _stand.SendCommand("POWER_OFF", StandController.UartPowerOffDelayMs);
+            await _stand.SetStlinkMode();
+            await Task.Delay(100, RunToken);
+
+            await WaitBoardRemoved();
         }
 
         /// <summary>

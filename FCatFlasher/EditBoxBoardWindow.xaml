@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Редагування коробки"
     Width="430"
-    Height="245"
+    SizeToContent="Height"
     ResizeMode="NoResize"
     WindowStartupLocation="CenterOwner">
     <Grid Margin="18">
@@ -25,21 +25,17 @@
 
         <StackPanel x:Name="OldSerialPanel" Grid.Row="1" Margin="0,0,0,10">
             <TextBlock x:Name="OldSerialLabel" Margin="0,0,0,4" Text="Серійний номер плати, яку замінюємо" />
-            <TextBox x:Name="OldSerialTextBox" Height="28" />
+            <TextBox x:Name="OldSerialTextBox" MinHeight="28" VerticalContentAlignment="Center" />
         </StackPanel>
 
         <StackPanel x:Name="NewSerialPanel" Grid.Row="2">
             <TextBlock Margin="0,0,0,4" Text="Серійний номер нової плати" />
-            <TextBox x:Name="NewSerialTextBox" Height="28" />
+            <TextBox x:Name="NewSerialTextBox" MinHeight="28" VerticalContentAlignment="Center" />
         </StackPanel>
 
-        <StackPanel
-            Grid.Row="4"
-            Margin="0,16,0,0"
-            HorizontalAlignment="Right"
-            Orientation="Horizontal">
-            <Button Width="95" Height="30" Margin="0,0,8,0" Click="Cancel_Click" Content="Скасувати" />
-            <Button Width="95" Height="30" Click="Save_Click" Content="Зберегти" IsDefault="True" />
+        <StackPanel Grid.Row="4" Style="{StaticResource DialogButtonPanel}">
+            <Button Style="{StaticResource DialogButton}" Click="Save_Click" Content="Зберегти" IsDefault="True" />
+            <Button Style="{StaticResource DialogButton}" Click="Cancel_Click" Content="Скасувати" IsCancel="True" />
         </StackPanel>
     </Grid>
 </Window>

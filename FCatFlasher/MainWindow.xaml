@@ -7,6 +7,8 @@
     Title="FCatFlasher"
     Width="953"
     Height="729"
+    MinWidth="820"
+    MinHeight="560"
     mc:Ignorable="d">
 
     <DockPanel>
@@ -37,48 +39,47 @@
 
         <Grid Margin="10">
             <Grid.RowDefinitions>
-                <RowDefinition Height="285" />
-                <RowDefinition Height="*" />
-                <RowDefinition Height="50" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" MinHeight="120" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
+            <!--  Tabs size to their content (up to MaxHeight, then they scroll) instead of a fixed 285 px.  -->
             <TabControl
                 Grid.Row="0"
+                MinHeight="200"
+                MaxHeight="440"
                 Margin="0,0,0,10"
                 SelectionChanged="TabControl_SelectionChanged">
 
                 <TabItem Header="Тестова прошивка">
-                    <Grid Height="227" Margin="10">
-
-                        <TextBlock Margin="0,0,0,211" Text="Заливає тестову прошивку автоматично залежно від MCU" />
-                        <Viewbox HorizontalAlignment="Left" Margin="100,44,0,76" Stretch="Fill" Width="475">
-                            <Grid Height="107" Width="475" HorizontalAlignment="Center" Margin="100,0,0,0">
-                                <Button
-                                    Width="200"
-                                    Command="{Binding TestFirmwareCommand}"
-                                    Content="Залити тестову прошивку" HorizontalAlignment="Left" Margin="0,0,0,72" />
-                                <Button
-                                    Width="200"
-                                    Command="{Binding TestOnlyCommand}"
-                                    Content="Тестування" HorizontalAlignment="Left" Margin="0,72,0,0" />
-                                <Button
-                                    Width="200"
-                                    Command="{Binding TestReplacementCommand}"
-                                    Content="Заміна плати" HorizontalAlignment="Left" Margin="275,0,0,72" />
-                                <Button
-                                    Command="{Binding StopCommand}"
-                                    Content="Стоп" Margin="275,72,0,0" Width="200" HorizontalAlignment="Center" />
-
-                            </Grid>
-                        </Viewbox>
-
-                    </Grid>
+                    <!--  Was a Viewbox with Stretch="Fill" and absolute margins: the buttons were stretched
+                          and moved with the window size. Now a plain 2 x 2 grid of equal buttons.  -->
+                    <StackPanel Margin="10">
+                        <TextBlock Margin="0,0,0,12" Text="Заливає тестову прошивку автоматично залежно від MCU" />
+                        <Grid HorizontalAlignment="Left">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="220" />
+                                <ColumnDefinition Width="220" />
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Button Grid.Row="0" Grid.Column="0" Style="{StaticResource ActionButton}"
+                                    Command="{Binding TestFirmwareCommand}" Content="Залити тестову прошивку" />
+                            <Button Grid.Row="0" Grid.Column="1" Style="{StaticResource ActionButton}"
+                                    Command="{Binding TestReplacementCommand}" Content="Заміна плати" />
+                            <Button Grid.Row="1" Grid.Column="0" Style="{StaticResource ActionButton}"
+                                    Command="{Binding TestOnlyCommand}" Content="Тестування" />
+                            <Button Grid.Row="1" Grid.Column="1" Style="{StaticResource ActionButton}"
+                                    Command="{Binding StopCommand}" Content="Стоп" />
+                        </Grid>
+                    </StackPanel>
                 </TabItem>
 
-                <TabItem
-                    Height="20"
-                    VerticalAlignment="Top"
-                    Header="Прошивка">
+                <TabItem Header="Прошивка">
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <Grid Margin="10">
 
                         <Grid.ColumnDefinitions>
@@ -104,50 +105,29 @@
 
                             <TextBlock Margin="0,0,0,5" Text="Прошивка" />
 
-                            <StackPanel Margin="0,0,0,10" Orientation="Horizontal">
-
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
                                 <TextBox
-                                    Width="348"
-                                    Height="30"
-                                    Margin="0,0,10,0"
+                                    MinHeight="28"
+                                    Margin="0,0,8,0"
                                     VerticalContentAlignment="Center"
-                                    AutomationProperties.IsColumnHeader="True"
                                     Text="{Binding FirmwarePath, UpdateSourceTrigger=PropertyChanged}" />
-
                                 <Button
-                                    Width="100"
+                                    Grid.Column="1"
+                                    Style="{StaticResource FieldButton}"
                                     Command="{Binding BrowseFirmwareCommand}"
                                     Content="Обрати" />
-                            </StackPanel>
+                            </Grid>
 
-                            <StackPanel Margin="0,25,0,0" Orientation="Horizontal">
-                                <Button
-                                    Width="160"
-                                    Height="35"
-                                    Margin="0,0,10,0"
-                                    Command="{Binding FlashCommand}"
-                                    Content="Запустити цикл" />
-
-                                <Button
-                                    Width="160"
-                                    Height="35"
-                                    Margin="0,0,10,0"
-                                    Command="{Binding SingleFlashCommand}"
-                                    Content="Одинична прошивка" />
-
-                                <Button
-                                    Width="100"
-                                    Height="35"
-                                    Margin="0,0,10,0"
-                                    Command="{Binding StopCommand}"
-                                    Content="Стоп" />
-
-                                <Button
-                                    Width="120"
-                                    Height="35"
-                                    Command="{Binding NewProductionBoxCommand}"
-                                    Content="Нова коробка" />
-                            </StackPanel>
+                            <WrapPanel Margin="0,15,0,0">
+                                <Button Style="{StaticResource ActionButton}" Command="{Binding FlashCommand}" Content="Запустити цикл" />
+                                <Button Style="{StaticResource ActionButton}" Command="{Binding SingleFlashCommand}" Content="Одинична прошивка" />
+                                <Button Style="{StaticResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
+                                <Button Style="{StaticResource ActionButton}" Command="{Binding NewProductionBoxCommand}" Content="Нова коробка" />
+                            </WrapPanel>
 
                         </StackPanel>
 
@@ -188,10 +168,12 @@
                         </Border>
 
                     </Grid>
+                    </ScrollViewer>
                 </TabItem>
 
                 <TabItem Header="Перепрошивка">
-                    <Grid Margin="10,0,10,0">
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <Grid Margin="10">
 
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition />
@@ -215,62 +197,54 @@
 
                             <TextBlock Margin="0,0,0,5" Text="Прошивка G0" />
 
-                            <StackPanel Margin="0,0,0,10" Orientation="Horizontal">
-
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
                                 <TextBox
-                                Width="446"
-                                Margin="0,0,10,0"
-                                IsReadOnly="True"
-                                Text="{Binding G0FirmwareFileName, Mode=OneWay}" FontSize="14" />
-
+                                    MinHeight="28"
+                                    Margin="0,0,8,0"
+                                    VerticalContentAlignment="Center"
+                                    IsReadOnly="True"
+                                    Text="{Binding G0FirmwareFileName, Mode=OneWay}" />
                                 <Button
-                                Width="100"
-                                Command="{Binding BrowseG0FirmwareCommand}"
-                                Content="Обрати" />
-                            </StackPanel>
+                                    Grid.Column="1"
+                                    Style="{StaticResource FieldButton}"
+                                    Command="{Binding BrowseG0FirmwareCommand}"
+                                    Content="Обрати" />
+                            </Grid>
 
                             <TextBlock Margin="0,0,0,5" Text="Прошивка C0" />
 
-                            <StackPanel Margin="0,0,0,10" Orientation="Horizontal">
-
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
                                 <TextBox
-                                Width="446"
-                                Margin="0,0,10,0"
-                                IsReadOnly="True"
-                                Text="{Binding C0FirmwareFileName, Mode=OneWay}" FontSize="14" />
-
+                                    MinHeight="28"
+                                    Margin="0,0,8,0"
+                                    VerticalContentAlignment="Center"
+                                    IsReadOnly="True"
+                                    Text="{Binding C0FirmwareFileName, Mode=OneWay}" />
                                 <Button
-                                Width="100"
-                                Command="{Binding BrowseC0FirmwareCommand}"
-                                Content="Обрати" />
-                            </StackPanel>
+                                    Grid.Column="1"
+                                    Style="{StaticResource FieldButton}"
+                                    Command="{Binding BrowseC0FirmwareCommand}"
+                                    Content="Обрати" />
+                            </Grid>
 
                             <CheckBox
                             Margin="0,0,0,10"
                             IsChecked="{Binding UseNoAccelC0TestFirmware, UpdateSourceTrigger=PropertyChanged}"
                             Content="Без аксельна прошивка" />
 
-                            <StackPanel Orientation="Horizontal">
-                                <Button
-                                Width="160"
-                                Height="35"
-                                Margin="0,0,10,0"
-                                Command="{Binding ReflashCommand}"
-                                Content="Перепрошити" />
-
-                                <Button
-                                Width="190"
-                                Height="35"
-                                Margin="0,0,10,0"
-                                Command="{Binding ReflashTestFirmwareCommand}"
-                                Content="Тестова перепрошивка" />
-
-                                <Button
-                                Width="100"
-                                Height="35"
-                                Command="{Binding StopCommand}"
-                                Content="Стоп" Margin="100,0,0,0" />
-                            </StackPanel>
+                            <WrapPanel>
+                                <Button Style="{StaticResource ActionButton}" Command="{Binding ReflashCommand}" Content="Перепрошити" />
+                                <Button Style="{StaticResource ActionButton}" Command="{Binding ReflashTestFirmwareCommand}" Content="Тестова перепрошивка" />
+                                <Button Style="{StaticResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
+                            </WrapPanel>
 
                         </StackPanel>
 
@@ -347,6 +321,7 @@
                         </Border>
 
                     </Grid>
+                    </ScrollViewer>
                 </TabItem>
 
             </TabControl>
@@ -408,15 +383,14 @@
                         <Grid
                             Grid.Row="0"
                             Margin="0,24,0,0"
-                            MinWidth="585"
                             Background="#E5E5E5">
 
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="75" />
-                                <ColumnDefinition Width="230" />
+                                <ColumnDefinition Width="*" MinWidth="120" />
                                 <ColumnDefinition Width="55" />
-                                <ColumnDefinition Width="180" />
-                                <ColumnDefinition Width="120" />
+                                <ColumnDefinition Width="140" />
+                                <ColumnDefinition Width="64" />
                             </Grid.ColumnDefinitions>
 
                             <TextBlock
@@ -448,10 +422,10 @@
                         <!--  Дані  -->
                         <ScrollViewer
                             Grid.Row="1"
-                            HorizontalScrollBarVisibility="Auto"
+                            HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto">
 
-                            <StackPanel MinWidth="585">
+                            <StackPanel>
 
                                 <TextBlock
                                 Margin="5,4,0,0"
@@ -494,10 +468,10 @@
 
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="75" />
-                                                    <ColumnDefinition Width="230" />
+                                                    <ColumnDefinition Width="*" MinWidth="120" />
                                                     <ColumnDefinition Width="55" />
-                                                    <ColumnDefinition Width="180" />
-                                                    <ColumnDefinition Width="120" />
+                                                    <ColumnDefinition Width="140" />
+                                                    <ColumnDefinition Width="64" />
                                                 </Grid.ColumnDefinitions>
 
                                                 <TextBlock Grid.Column="0" Text="{Binding Column1}" />
@@ -586,7 +560,8 @@
                 BorderBrush="Gray"
                 BorderThickness="1">
 
-                <DockPanel>
+                <!--  WrapPanel: on a narrow window the counters move to a second line instead of being cut off.  -->
+                <WrapPanel VerticalAlignment="Center">
 
                     <TextBlock
                         VerticalAlignment="Center"
@@ -640,7 +615,7 @@
                         VerticalAlignment="Center"
                         FontWeight="Bold"
                         Text="{Binding ProgressValue, StringFormat=\{0\}%}" />
-                </DockPanel>
+                </WrapPanel>
 
 
             </Border>

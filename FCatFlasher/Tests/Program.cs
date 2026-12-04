@@ -450,6 +450,7 @@ internal static class Program
             db, new CurrentUser { Id = "1", Username = "test", IsOffline = true }, firmware, serial,
             showFirmwareErrorDialog ?? ((_, message) => throw new Exception("Unexpected dialog: " + message)));
         Set(vm, "_settingsLoaded", false);
+        vm.BoardTypeSelector = () => BoardType.Fcat;
         string directory = Path.Combine(TestRoot, Guid.NewGuid().ToString());
         Directory.CreateDirectory(directory);
         File.WriteAllText(Path.Combine(directory, "test.hex"), "fake");
@@ -515,8 +516,13 @@ internal static class Program
         vm.TestOnlyCommand.Execute(null);
         await Until(() => vm.Status == "Testing");
         EmitReport(vm);
-        await Until(() => !vm.IsBusy);
+        // Test-only now runs in a loop: after a result it waits for the board to be removed.
+        await Until(() => serial.Commands.Contains("BUZZ_OK"));
+        await Task.Delay(100);
         Check(serial.Commands.Count(x => x == "BUZZ_OK") == 1, "Duplicate UART result repeated completion");
+        Check(vm.IsBusy, "Test-only stopped after one board instead of waiting for the next");
+        await vm.StopAll();
+        Check(!vm.IsBusy, "Stop did not end the test-only loop");
         await vm.ShutdownAsync();
     }
 

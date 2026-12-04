@@ -3,10 +3,8 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Вхід"
-    Width="388"
-    Height="398"
-    MinWidth="420"
-    MinHeight="380"
+    Width="420"
+    SizeToContent="Height"
     ResizeMode="NoResize"
     WindowStartupLocation="CenterScreen">
 
@@ -15,7 +13,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="90" />
+            <RowDefinition Height="Auto" MinHeight="40" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -30,7 +28,7 @@
             <TextBlock Margin="0,0,0,4" Text="Телефон" />
             <TextBox
                 x:Name="UsernameTextBox"
-                Height="28"
+                MinHeight="28"
                 VerticalContentAlignment="Center" />
         </StackPanel>
 
@@ -38,7 +36,7 @@
             <TextBlock Margin="0,0,0,4" Text="Пароль" />
             <PasswordBox
                 x:Name="PasswordBox"
-                Height="28"
+                MinHeight="28"
                 VerticalContentAlignment="Center" />
         </StackPanel>
 
@@ -48,24 +46,9 @@
             Foreground="DarkRed"
             TextWrapping="Wrap" />
 
-        <StackPanel
-            Grid.Row="4"
-            Margin="0,18,0,0"
-            HorizontalAlignment="Right"
-            VerticalAlignment="Bottom"
-            Orientation="Horizontal">
-            <Button
-                Width="90"
-                Height="32"
-                Margin="0,0,8,0"
-                Click="LoginButton_Click"
-                Content="Увійти" />
-
-            <Button
-                Width="90"
-                Height="32"
-                Click="CancelButton_Click"
-                Content="Скасувати" />
+        <StackPanel Grid.Row="4" Style="{StaticResource DialogButtonPanel}">
+            <Button Style="{StaticResource DialogButton}" Click="LoginButton_Click" Content="Увійти" IsDefault="True" />
+            <Button Style="{StaticResource DialogButton}" Click="CancelButton_Click" Content="Скасувати" IsCancel="True" />
         </StackPanel>
     </Grid>
 </Window>

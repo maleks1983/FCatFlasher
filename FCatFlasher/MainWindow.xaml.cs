@@ -49,6 +49,13 @@ namespace FCatFlasher
             CurrentUser currentUser)
         {
             InitializeComponent();
+
+            // 953x729 does not fit a laptop screen with 125-150 % scaling: shrink to the visible area.
+            Rect workArea = SystemParameters.WorkArea;
+            if (Height > workArea.Height)
+                Height = workArea.Height;
+            if (Width > workArea.Width)
+                Width = workArea.Width;
             DataContext = new MainViewModel(
                 apiService,
                 localDatabaseService,
