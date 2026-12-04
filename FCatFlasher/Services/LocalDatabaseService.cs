@@ -270,6 +270,17 @@ namespace FCatFlasher.Services
                 OR NOT EXISTS (
                     SELECT 1 FROM cached_users WHERE cached_users.user_id = pending_rework_registrations.user_id
                 );
+
+                -- The server id of the operator can change (hash of the UUID -> users.flasher_id):
+                -- the current box of the same login moves to the new id.
+                UPDATE production_box_state
+                SET user_id = $userId
+                WHERE user_id = (
+                    SELECT user_id FROM cached_users
+                    WHERE lower(username) = lower($username) AND user_id <> $userId
+                    LIMIT 1
+                )
+                AND NOT EXISTS (SELECT 1 FROM production_box_state WHERE user_id = $userId);
                 """;
             migrateCommand.Parameters.AddWithValue("$userId", user.Id);
             migrateCommand.Parameters.AddWithValue("$username", user.Username.Trim());
@@ -496,6 +507,18 @@ namespace FCatFlasher.Services
                 transaction.Commit();
                 return synced;
             }
+        }
+
+/// <summary>
+/// Логін (телефон) закешованого користувача за його id; null, якщо такого немає.
+/// </summary>
+        public string? FindCachedUserPhone(string userId)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT username FROM cached_users WHERE user_id = $userId LIMIT 1;";
+            command.Parameters.AddWithValue("$userId", userId);
+            return command.ExecuteScalar() as string;
         }
 
 /// <summary>

@@ -21,6 +21,7 @@ namespace FCatFlasher
             var localDatabaseService = new LocalDatabaseService();
 
             localDatabaseService.Initialize();
+            apiService.UserPhoneResolver = localDatabaseService.FindCachedUserPhone;
 
             var loginWindow = new LoginWindow(
                 new AuthenticationService(apiService, localDatabaseService));

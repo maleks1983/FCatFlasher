@@ -126,19 +126,46 @@
 
                             <StackPanel>
 
-                                <TextBlock Margin="0,0,0,5" Text="Серійний номер" />
+                                <!--  Serial number on the left; status takes the rest of the width (same as "Перепрошивка").  -->
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
 
-                                <TextBox
-                                x:Name="ProductionSerialTextBox"
-                                Width="220"
-                                Height="25"
-                                Margin="0,0,0,10"
-                                HorizontalAlignment="Left"
-                                VerticalContentAlignment="Center"
-                                IsEnabled="{Binding IsSerialInputEnabled}"
-                                Text="{Binding ScannedSerial, UpdateSourceTrigger=PropertyChanged}"
-                                IsEnabledChanged="SerialTextBox_IsEnabledChanged"
-                                TextChanged="SerialTextBox_TextChanged" />
+                                    <StackPanel>
+                                        <TextBlock Margin="0,0,0,5" Text="Серійний номер" />
+                                        <TextBox
+                                        x:Name="ProductionSerialTextBox"
+                                        Width="220"
+                                        HorizontalAlignment="Left"
+                                        VerticalContentAlignment="Center"
+                                        FontSize="25"
+                                        IsEnabled="{Binding IsSerialInputEnabled}"
+                                        IsEnabledChanged="SerialTextBox_IsEnabledChanged"
+                                        Text="{Binding ScannedSerial, UpdateSourceTrigger=PropertyChanged}"
+                                        TextChanged="SerialTextBox_TextChanged" />
+                                    </StackPanel>
+
+                                    <Border
+                                    Grid.Column="1"
+                                    Margin="12,0,0,0"
+                                    Padding="10,4"
+                                    Background="#F2F2F2"
+                                    BorderBrush="White"
+                                    BorderThickness="1">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Top" HorizontalAlignment="Center" Text="Статус" />
+                                            <TextBlock
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="22"
+                                            FontWeight="SemiBold"
+                                            Text="{Binding Status}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </Border>
+                                </Grid>
 
                                 <TextBlock Margin="0,0,0,5" Text="Прошивка" />
 
@@ -197,8 +224,6 @@
                                     Padding="4"
                                     Background="#F2F2F2"
                                     Text="{Binding BoxQuantityText}" />
-
-                                    <TextBlock Margin="0,16,0,0" Text="{Binding Status, StringFormat=Статус: \{0\}}" />
                                 </StackPanel>
 
                             </Border>

@@ -21,6 +21,14 @@ namespace FCatFlasher.Services
 
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+        /// <summary>
+        /// Телефон (логін) оператора за його id. Сервер визначає оператора запису саме за телефоном:
+        /// записи з офлайн-черги можуть належати іншому оператору або мати старий id.
+        /// </summary>
+        public Func<string, string?>? UserPhoneResolver { get; set; }
+
+        private string PhoneOf(string userId) => UserPhoneResolver?.Invoke(userId) ?? string.Empty;
+
 /// <summary>
 /// Авторизує оператора на сервері та зберігає bearer-токен для наступних запитів.
 /// </summary>
@@ -62,6 +70,7 @@ namespace FCatFlasher.Services
                 "api/device-registrations",
                 new DeviceRegistrationRequest(
                     userId,
+                    PhoneOf(userId),
                     serialNumber,
                     mcuId,
                     mcuName,
@@ -81,6 +90,7 @@ namespace FCatFlasher.Services
                 "api/box-reports",
                 new BoxReportRequest(
                     userId,
+                    PhoneOf(userId),
                     report.BoxNumber,
                     report.Quantity,
                     report.FirmwareName,
@@ -112,6 +122,7 @@ namespace FCatFlasher.Services
                     "api/box-reports/add-board",
                     new BoxBoardAdditionRequest(
                         userId,
+                        PhoneOf(userId),
                         boxNumber,
                         boxSerial,
                         serialNumber,
@@ -149,6 +160,7 @@ namespace FCatFlasher.Services
                 "api/rework-registrations",
                 new ReworkRegistrationRequest(
                     userId,
+                    PhoneOf(userId),
                     orderId,
                     serialNumber,
                     productName,
@@ -446,6 +458,7 @@ namespace FCatFlasher.Services
 
         private sealed record DeviceRegistrationRequest(
             string UserId,
+            string UserPhone,
             string SerialNumber,
             string McuId,
             string McuName,
@@ -457,6 +470,7 @@ namespace FCatFlasher.Services
 
         private sealed record BoxReportRequest(
             string UserId,
+            string UserPhone,
             int BoxNumber,
             int Quantity,
             string FirmwareName,
@@ -467,6 +481,7 @@ namespace FCatFlasher.Services
 
         private sealed record BoxBoardAdditionRequest(
             string UserId,
+            string UserPhone,
             int BoxNumber,
             string BoxSerial,
             string SerialNumber,
@@ -479,6 +494,7 @@ namespace FCatFlasher.Services
 
         private sealed record ReworkRegistrationRequest(
             string UserId,
+            string UserPhone,
             string OrderId,
             string SerialNumber,
             string ProductName,
