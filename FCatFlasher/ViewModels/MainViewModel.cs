@@ -70,6 +70,9 @@ namespace FCatFlasher.ViewModels
         private bool _testOnlyMode;
         // Test-only loop: the first board is already on the fixture; the next ones are awaited.
         private bool _testOnlyBoardOnFixture;
+        // The log of the previous board stays visible until the next board shows up.
+        private bool _clearLogOnNextBoard;
+        private int _cycleLogStart;
         private bool _startRunTimerOnBoardDetected;
         private bool _startingFlashAfterSerial;
         private bool _retryingProductionBoard;
@@ -1317,7 +1320,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     _restartCycle = false;
-                    Log = "";
+                    // Not cleared here: the operator still reads the previous board's log while
+                    // the next one is put on; it is cleared when the next board shows up.
+                    _cycleLogStart = Log.Length;
+                    _clearLogOnNextBoard = true;
                     ProgressValue = 0;
                     _cycleState = CycleState.WaitingBoard;
                     ResetCycleData();
@@ -1434,6 +1440,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 {
                     _lastConnectionError = "";
                     ProgressValue = 20;
+                    ClearPreviousBoardLog();
                     Log += "Плату знайдено\n";
                     _cycleTimer.MarkBoardStarted();
 
@@ -1694,6 +1701,20 @@ MainViewModelHelpers.ShowTestErrorDialog,
         /// <summary>
         /// Обробляє UART-дані тесту, визначає результат діагностики і переводить цикл далі.
         /// </summary>
+        /// <summary>
+        /// Removes the previous board's lines from the log, keeping what this cycle has logged
+        /// so far (e.g. "Тест запущено"). Called once per board, when the next board shows up.
+        /// </summary>
+        private void ClearPreviousBoardLog()
+        {
+            if (!_clearLogOnNextBoard)
+                return;
+
+            _clearLogOnNextBoard = false;
+            int start = Math.Min(_cycleLogStart, Log.Length);
+            Log = Log.Substring(start);
+        }
+
         private void OnDataReceived(string data)
         {
             // Queued data must not complete a later board's test.
@@ -1702,6 +1723,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
             {
                 try
                 {
+                    // First UART data of a board under test = the next board is here
+                    // (production and test-only start with the test, without board detection).
+                    if (_cycleState == CycleState.Testing)
+                        ClearPreviousBoardLog();
                     Log += data + "\n";
                     if (_cycleState != CycleState.Testing || completion == null ||
                         completion != _diagnosticsCompletion || completion.Task.IsCompleted)
