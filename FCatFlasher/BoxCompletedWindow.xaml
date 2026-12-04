@@ -34,10 +34,10 @@
         </StackPanel>
 
         <!--  Primary action first (Enter), the others after it, all the same size.  -->
-        <StackPanel Grid.Row="1" Style="{StaticResource DialogButtonPanel}">
-            <Button Style="{StaticResource DialogButton}" Click="Continue_Click" Content="Продовжити" IsDefault="True" />
-            <Button Style="{StaticResource DialogButton}" Click="Print_Click" Content="Друкувати" />
-            <Button Style="{StaticResource DialogButton}" Click="Finish_Click" Content="Завершити" />
+        <StackPanel Grid.Row="1" Style="{DynamicResource DialogButtonPanel}">
+            <Button Style="{DynamicResource DialogButton}" Click="Continue_Click" Content="Продовжити" IsDefault="True" />
+            <Button Style="{DynamicResource DialogButton}" Click="Print_Click" Content="Друкувати" />
+            <Button Style="{DynamicResource DialogButton}" Click="Finish_Click" Content="Завершити" />
         </StackPanel>
     </Grid>
 </Window>

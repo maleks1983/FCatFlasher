@@ -34,7 +34,7 @@
                 SelectedDate="{Binding ReportToDate}" />
 
             <Button
-                Style="{StaticResource FieldButton}"
+                Style="{DynamicResource FieldButton}"
                 Margin="0,0,12,0"
                 Click="RefreshButton_Click"
                 Content="Оновити" />

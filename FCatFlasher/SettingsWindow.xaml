@@ -19,7 +19,7 @@
                       SelectedItem="{Binding SelectedComPort}"/>
 
             <Button Content="Оновити"
-                    Style="{StaticResource FieldButton}"
+                    Style="{DynamicResource FieldButton}"
                     Margin="8,0,0,0"
                     Command="{Binding RefreshComPortsCommand}"/>
 
@@ -40,7 +40,7 @@
 
             <Button Grid.Column="1"
                     Content="Обрати"
-                    Style="{StaticResource FieldButton}"
+                    Style="{DynamicResource FieldButton}"
                     Command="{Binding BrowseTestFirmwareDirectoryCommand}"/>
         </Grid>
 
@@ -72,8 +72,8 @@
                    Text="Зміна API URL застосовується після перезапуску."/>
 
         <!--  Settings are applied immediately; the button only closes the window (Enter / Esc).  -->
-        <StackPanel Style="{StaticResource DialogButtonPanel}">
-            <Button Style="{StaticResource DialogButton}" Content="Закрити" IsDefault="True" IsCancel="True"/>
+        <StackPanel Style="{DynamicResource DialogButtonPanel}">
+            <Button Style="{DynamicResource DialogButton}" Content="Закрити" IsDefault="True" IsCancel="True"/>
         </StackPanel>
 
     </StackPanel>

@@ -46,9 +46,9 @@
             Foreground="DarkRed"
             TextWrapping="Wrap" />
 
-        <StackPanel Grid.Row="4" Style="{StaticResource DialogButtonPanel}">
-            <Button Style="{StaticResource DialogButton}" Click="LoginButton_Click" Content="Увійти" IsDefault="True" />
-            <Button Style="{StaticResource DialogButton}" Click="CancelButton_Click" Content="Скасувати" IsCancel="True" />
+        <StackPanel Grid.Row="4" Style="{DynamicResource DialogButtonPanel}">
+            <Button Style="{DynamicResource DialogButton}" Click="LoginButton_Click" Content="Увійти" IsDefault="True" />
+            <Button Style="{DynamicResource DialogButton}" Click="CancelButton_Click" Content="Скасувати" IsCancel="True" />
         </StackPanel>
     </Grid>
 </Window>

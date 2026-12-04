@@ -40,9 +40,9 @@
         <!--  Own row: the error used to be drawn over the board type selection (both in row 4).  -->
         <TextBlock x:Name="ErrorTextBlock" Grid.Row="5" Margin="0,10,0,0"
                    Foreground="DarkRed" TextWrapping="Wrap" />
-        <StackPanel Grid.Row="6" Style="{StaticResource DialogButtonPanel}">
-            <Button Style="{StaticResource DialogButton}" Click="OkButton_Click" Content="OK" IsDefault="True" />
-            <Button Style="{StaticResource DialogButton}" Click="CancelButton_Click" Content="Скасувати" IsCancel="True" />
+        <StackPanel Grid.Row="6" Style="{DynamicResource DialogButtonPanel}">
+            <Button Style="{DynamicResource DialogButton}" Click="OkButton_Click" Content="OK" IsDefault="True" />
+            <Button Style="{DynamicResource DialogButton}" Click="CancelButton_Click" Content="Скасувати" IsCancel="True" />
         </StackPanel>
     </Grid>
 </Window>

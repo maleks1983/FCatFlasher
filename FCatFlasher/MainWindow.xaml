@@ -66,13 +66,13 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <Button Grid.Row="0" Grid.Column="0" Style="{StaticResource ActionButton}"
+                            <Button Grid.Row="0" Grid.Column="0" Style="{DynamicResource ActionButton}"
                                     Command="{Binding TestFirmwareCommand}" Content="Залити тестову прошивку" />
-                            <Button Grid.Row="0" Grid.Column="1" Style="{StaticResource ActionButton}"
+                            <Button Grid.Row="0" Grid.Column="1" Style="{DynamicResource ActionButton}"
                                     Command="{Binding TestReplacementCommand}" Content="Заміна плати" />
-                            <Button Grid.Row="1" Grid.Column="0" Style="{StaticResource ActionButton}"
+                            <Button Grid.Row="1" Grid.Column="0" Style="{DynamicResource ActionButton}"
                                     Command="{Binding TestOnlyCommand}" Content="Тестування" />
-                            <Button Grid.Row="1" Grid.Column="1" Style="{StaticResource ActionButton}"
+                            <Button Grid.Row="1" Grid.Column="1" Style="{DynamicResource ActionButton}"
                                     Command="{Binding StopCommand}" Content="Стоп" />
                         </Grid>
                     </StackPanel>
@@ -117,16 +117,16 @@
                                     Text="{Binding FirmwarePath, UpdateSourceTrigger=PropertyChanged}" />
                                 <Button
                                     Grid.Column="1"
-                                    Style="{StaticResource FieldButton}"
+                                    Style="{DynamicResource FieldButton}"
                                     Command="{Binding BrowseFirmwareCommand}"
                                     Content="Обрати" />
                             </Grid>
 
                             <WrapPanel Margin="0,15,0,0">
-                                <Button Style="{StaticResource ActionButton}" Command="{Binding FlashCommand}" Content="Запустити цикл" />
-                                <Button Style="{StaticResource ActionButton}" Command="{Binding SingleFlashCommand}" Content="Одинична прошивка" />
-                                <Button Style="{StaticResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
-                                <Button Style="{StaticResource ActionButton}" Command="{Binding NewProductionBoxCommand}" Content="Нова коробка" />
+                                <Button Style="{DynamicResource ActionButton}" Command="{Binding FlashCommand}" Content="Запустити цикл" />
+                                <Button Style="{DynamicResource ActionButton}" Command="{Binding SingleFlashCommand}" Content="Одинична прошивка" />
+                                <Button Style="{DynamicResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
+                                <Button Style="{DynamicResource ActionButton}" Command="{Binding NewProductionBoxCommand}" Content="Нова коробка" />
                             </WrapPanel>
 
                         </StackPanel>
@@ -210,7 +210,7 @@
                                     Text="{Binding G0FirmwareFileName, Mode=OneWay}" />
                                 <Button
                                     Grid.Column="1"
-                                    Style="{StaticResource FieldButton}"
+                                    Style="{DynamicResource FieldButton}"
                                     Command="{Binding BrowseG0FirmwareCommand}"
                                     Content="Обрати" />
                             </Grid>
@@ -230,7 +230,7 @@
                                     Text="{Binding C0FirmwareFileName, Mode=OneWay}" />
                                 <Button
                                     Grid.Column="1"
-                                    Style="{StaticResource FieldButton}"
+                                    Style="{DynamicResource FieldButton}"
                                     Command="{Binding BrowseC0FirmwareCommand}"
                                     Content="Обрати" />
                             </Grid>
@@ -241,9 +241,9 @@
                             Content="Без аксельна прошивка" />
 
                             <WrapPanel>
-                                <Button Style="{StaticResource ActionButton}" Command="{Binding ReflashCommand}" Content="Перепрошити" />
-                                <Button Style="{StaticResource ActionButton}" Command="{Binding ReflashTestFirmwareCommand}" Content="Тестова перепрошивка" />
-                                <Button Style="{StaticResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
+                                <Button Style="{DynamicResource ActionButton}" Command="{Binding ReflashCommand}" Content="Перепрошити" />
+                                <Button Style="{DynamicResource ActionButton}" Command="{Binding ReflashTestFirmwareCommand}" Content="Тестова перепрошивка" />
+                                <Button Style="{DynamicResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
                             </WrapPanel>
 
                         </StackPanel>

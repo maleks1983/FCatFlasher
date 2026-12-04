@@ -33,9 +33,9 @@
             <TextBox x:Name="NewSerialTextBox" MinHeight="28" VerticalContentAlignment="Center" />
         </StackPanel>
 
-        <StackPanel Grid.Row="4" Style="{StaticResource DialogButtonPanel}">
-            <Button Style="{StaticResource DialogButton}" Click="Save_Click" Content="Зберегти" IsDefault="True" />
-            <Button Style="{StaticResource DialogButton}" Click="Cancel_Click" Content="Скасувати" IsCancel="True" />
+        <StackPanel Grid.Row="4" Style="{DynamicResource DialogButtonPanel}">
+            <Button Style="{DynamicResource DialogButton}" Click="Save_Click" Content="Зберегти" IsDefault="True" />
+            <Button Style="{DynamicResource DialogButton}" Click="Cancel_Click" Content="Скасувати" IsCancel="True" />
         </StackPanel>
     </Grid>
 </Window>

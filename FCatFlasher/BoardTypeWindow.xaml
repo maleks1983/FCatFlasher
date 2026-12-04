@@ -5,9 +5,9 @@
       <ComboBoxItem Content="FCAT" />
       <ComboBoxItem Content="FCAT2" />
     </ComboBox>
-    <StackPanel Style="{StaticResource DialogButtonPanel}">
-      <Button Style="{StaticResource DialogButton}" Content="Продовжити" IsDefault="True" Click="Ok_Click" />
-      <Button Style="{StaticResource DialogButton}" Content="Скасувати" IsCancel="True" />
+    <StackPanel Style="{DynamicResource DialogButtonPanel}">
+      <Button Style="{DynamicResource DialogButton}" Content="Продовжити" IsDefault="True" Click="Ok_Click" />
+      <Button Style="{DynamicResource DialogButton}" Content="Скасувати" IsCancel="True" />
     </StackPanel>
   </StackPanel>
 </Window>
