@@ -1,5 +1,6 @@
 ﻿using System.Globalization;
 using System.Windows;
+using FCatFlasher.Models;
 
 namespace FCatFlasher
 {
@@ -8,6 +9,8 @@ namespace FCatFlasher
 /// </summary>
     public partial class ProductionStartWindow : Window
     {
+        public BoardType BoardType => BoardTypeComboBox.SelectedIndex == 1 ? BoardType.Fcat2 : BoardType.Fcat;
+        public void SetBoardType(BoardType type) => BoardTypeComboBox.SelectedIndex = type == BoardType.Fcat2 ? 1 : 0;
         public ProductionStartWindow(string firmwareName = "", int boxQuantity = 0)
             : this(firmwareName, boxQuantity, 0, 0)
         {

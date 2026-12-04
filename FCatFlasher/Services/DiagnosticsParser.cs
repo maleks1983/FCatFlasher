@@ -4,7 +4,7 @@ internal sealed class DiagnosticsParser
 {
     private const int BatteryMinMv = 3000, BatteryMaxMv = 3400;
     private static readonly DiagnosticsProfile Fcat = new("SER", "SIG", ["OUT_IO", "OUT_HS", "OUT_LS", "ADC", "ACC", "BUZ"], [("BAT", 3000, 3400), ("LED_ACT", 1600, 2000), ("LED_STA", 1800, 2200), ("LED_ERR", 1800, 2300)], false, "SIG");
-    private static readonly DiagnosticsProfile Fcat2 = new("SER", "CRC", ["I2C_IO", "ACC_IC", "SW", "BUZ", "OUT_HS", "OUT_LS", "OUT_TV", "EXT"], [("BAT", BatteryMinMv, BatteryMaxMv), ("LED_R", 1600, 2000), ("LED_G", 1400, 2200), ("LED_Y", 1400, 2200), ("PWM", 1000, 2200)], true, "PWM");
+    private static readonly DiagnosticsProfile Fcat2 = new("SER", "CRC", ["I2C_IO", "ACC_IC", "SW", "BUZ", "OUT_HS", "OUT_LS", "OUT_TV", "EXT"], [("BAT", BatteryMinMv, BatteryMaxMv), ("LED_R", 1800, 2200), ("LED_G", 1564, 1964), ("LED_Y", 1545, 1945), ("PWM", 1000, 2200)], true, "PWM");
     /// <summary>Allowed deviation of the fixture PWM field (SIG on FCAT, PWM on FCAT2) from <see cref="FixturePwm"/>.</summary>
     private const int FixturePwmTolerance = 50;
     private bool _receiving; private string _report = string.Empty;

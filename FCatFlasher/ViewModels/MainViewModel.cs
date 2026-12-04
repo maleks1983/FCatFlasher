@@ -57,6 +57,7 @@ namespace FCatFlasher.ViewModels
         private readonly SerialPortDiscoveryService _serialPorts = new();
         private readonly LocalDataTableService _localDataTables;
         private readonly Action<string, string> _showFirmwareErrorDialog;
+        private BoardType _boardType = BoardType.Fcat;
         private IReadOnlyList<ReworkSummary>? _globalReworkSummaries;
         private bool _settingsLoaded;
         private string _currentDeviceType = "";
@@ -590,6 +591,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             TestFirmwareCommand = new RelayCommand(
                 async () =>
                 {
+                    if (!SelectBoardType()) return;
                     if (!EnsureConnected())
                         return;
 
@@ -605,6 +607,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             TestOnlyCommand = new RelayCommand(
                 async () =>
                 {
+                    if (!SelectBoardType()) return;
                     if (!EnsureConnected())
                         return;
 
@@ -619,7 +622,11 @@ MainViewModelHelpers.ShowTestErrorDialog,
             );
 
             TestReplacementCommand = new RelayCommand(
-                async () => await StartBoxReplacement(),
+                async () =>
+                {
+                    if (SelectBoardType())
+                        await StartBoxReplacement();
+                },
                 () => !IsBusy);
 
             FlashCommand = new RelayCommand(
@@ -1018,6 +1025,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
             if (window.ShowDialog() != true)
                 return false;
 
+            _boardType = window.BoardType;
+            _diagnosticsParser.BoardType = _boardType.DisplayName();
+            _testFirmwareService.BoardType = _boardType;
+
             ReworkOrderId = window.OrderId;
             ReworkProductName = window.ProductName;
             ReworkQuantity = window.Quantity;
@@ -1065,12 +1076,29 @@ MainViewModelHelpers.ShowTestErrorDialog,
             if (window.ShowDialog() != true)
                 return false;
 
+            _boardType = window.BoardType;
+            _diagnosticsParser.BoardType = _boardType.DisplayName();
+            _testFirmwareService.BoardType = _boardType;
+
             if (window.StartMode == global::FCatFlasher.ProductionBoxStartMode.StartNew &&
                 !CompleteCurrentProductionBox(showDialog: false))
                 return false;
 
             FirmwareName = window.FirmwareName;
             BoxQuantity = window.BoxQuantity;
+            return true;
+        }
+
+        private bool SelectBoardType()
+        {
+            var window = new BoardTypeWindow(_boardType) { Owner = Application.Current.MainWindow };
+            if (window.ShowDialog() != true)
+                return false;
+
+            _boardType = window.SelectedBoardType;
+            _diagnosticsParser.BoardType = _boardType.DisplayName();
+            _testFirmwareService.BoardType = _boardType;
+            Log += $"=== BOARD: {_boardType.DisplayName()} ===\n";
             return true;
         }
 
@@ -1138,7 +1166,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
             try
             {
-                _serial.Open(SelectedComPort, 115200);
+                _serial.Open(SelectedComPort, _boardType.SerialBaudRate());
 
                 Status = "Connected";
                 Log += $"Connected to {SelectedComPort}\n";
@@ -1159,9 +1187,20 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 ? _currentBoardSerial
                 : _pendingBoxReplacement?.SerialNumber ?? ScannedSerial.Trim();
 
+            if (_boardType == BoardType.Fcat2)
+                serial = NormalizeFcat2Serial(serial);
+
             return _workMode == WorkMode.Reflash
                 ? ResolveReflashSerial(serial, GetCurrentMcuId())
                 : serial;
+        }
+
+        private static string NormalizeFcat2Serial(string serial)
+        {
+            string compact = new string(serial.Where(char.IsLetterOrDigit).ToArray()).ToUpperInvariant();
+            return compact.Length == 8 && compact[0] == 'V'
+                ? $"V {compact[1..]}"
+                : serial.Trim();
         }
 
         internal static string ResolveReflashSerial(string serial, string mcuId)
@@ -1762,7 +1801,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
             ProgressValue = 75;
             IsSerialInputEnabled = true;
             SerialInputFocusRequested?.Invoke(true);
-            Log += ">>> Тест пройдено. Введіть серійний номер D + 7 цифр для початку прошивки...\n";
+            Log += _boardType == BoardType.Fcat2
+                ? ">>> Тест пройдено. Введіть серійний номер V + 7 цифр для початку прошивки...\n"
+                : ">>> Тест пройдено. Введіть серійний номер D + 7 цифр для початку прошивки...\n";
             return false;
         }
 
@@ -1831,9 +1872,12 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 : IsReflashSerialValid(serial);
         }
 
-        private static bool IsReflashSerialValid(string serial)
+        private bool IsReflashSerialValid(string serial)
         {
             string trimmedSerial = serial.Trim();
+
+            if (_boardType == BoardType.Fcat2 && IsFcat2Serial(trimmedSerial))
+                return true;
 
             if ((trimmedSerial.Length != 7 && trimmedSerial.Length != 8) ||
                 char.ToUpperInvariant(trimmedSerial[0]) != 'D')
@@ -1848,9 +1892,12 @@ MainViewModelHelpers.ShowTestErrorDialog,
             return true;
         }
 
-        private static bool IsProductionSerialValid(string serial)
+        private bool IsProductionSerialValid(string serial)
         {
             string trimmedSerial = serial.Trim();
+
+            if (_boardType == BoardType.Fcat2 && IsFcat2Serial(trimmedSerial))
+                return true;
 
             if (trimmedSerial.Length != 8 || trimmedSerial[0] != 'D')
                 return false;
@@ -1862,6 +1909,13 @@ MainViewModelHelpers.ShowTestErrorDialog,
             }
 
             return true;
+        }
+
+        private static bool IsFcat2Serial(string serial)
+        {
+            string compact = new string(serial.Where(char.IsLetterOrDigit).ToArray());
+            return compact.Length == 8 && char.ToUpperInvariant(compact[0]) == 'V' &&
+                   compact[1..].All(char.IsDigit);
         }
 
         private async Task CycleBoardPowerWhileWaiting()
@@ -2033,6 +2087,13 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 ProgressValue = 90;
                 Log += "Прошивка...\n";
 
+                string boardValidation = FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), FirmwarePath);
+                if (!string.IsNullOrEmpty(boardValidation))
+                {
+                    await HandleFirmwareValidationFailure(boardValidation);
+                    return;
+                }
+
                 FirmwareService.ProductionFlashSessionResult result =
                     await FlashProductionFirmwareSessionWithRecovery(FirmwarePath);
 
@@ -2040,6 +2101,12 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
                 if (FirmwareResult.IsFailure(result.Output))
                 {
+                    if (IsKnownDeviceType(result.DeviceType) &&
+                        FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), FirmwarePath).Length > 0)
+                    {
+                        await HandleFirmwareValidationFailure(FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), FirmwarePath));
+                        return;
+                    }
                     if (IsKnownDeviceType(result.DeviceType) &&
                         FirmwareCompatibility.Validate(result.DeviceType, FirmwarePath).Length > 0)
                     {
@@ -2113,6 +2180,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 ClearSerialInputAfterFlashStart();
 
                 string validationError = FirmwareCompatibility.Validate(_currentDeviceType, firmwareToFlash);
+                if (string.IsNullOrEmpty(validationError))
+                    validationError = FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), firmwareToFlash);
                 if (!string.IsNullOrEmpty(validationError))
                 {
                     await HandleFirmwareValidationFailure(validationError);

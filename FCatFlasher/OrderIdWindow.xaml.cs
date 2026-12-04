@@ -1,4 +1,5 @@
 using FCatFlasher.Services;
+using FCatFlasher.Models;
 using System.Windows;
 using System.Windows.Controls;
 
@@ -25,6 +26,7 @@ namespace FCatFlasher
         public string G0FirmwareName { get; private set; } = string.Empty;
         public long? C0FirmwareId { get; private set; }
         public long? G0FirmwareId { get; private set; }
+        public BoardType BoardType => BoardTypeComboBox.SelectedIndex == 1 ? BoardType.Fcat2 : BoardType.Fcat;
 
         private void OrderComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {

@@ -2,6 +2,7 @@
 using System.Text;
 
 using FCatFlasher.Helpers;
+using FCatFlasher.Models;
 
 namespace FCatFlasher.Services
 {
@@ -16,6 +17,7 @@ namespace FCatFlasher.Services
         private const string C0NoAccelTestFirmwareFileName = "c011_factory_no_accel_plus_crc.hex";
         public string TestFirmwareDirectory { get; set; } = DefaultTestFirmwareDirectory;
         public bool UseNoAccelC0TestFirmware { get; set; }
+        public BoardType BoardType { get; set; } = BoardType.Fcat;
 
 /// <summary>
 /// Автоматично визначає MCU і заливає відповідну тестову прошивку.
@@ -45,9 +47,11 @@ namespace FCatFlasher.Services
             string firmwarePath;
 
             if (unlockResult.DeviceType == "G0")
-                firmwarePath = GetTestFirmwarePath(G0TestFirmwareFileName);
+                firmwarePath = GetTestFirmwarePath(BoardType == BoardType.Fcat2 ? "fcat2_accel_c011_factory_test_20_03_2026.hex" : G0TestFirmwareFileName);
             else if (unlockResult.DeviceType == "C0")
-                firmwarePath = GetTestFirmwarePath(UseNoAccelC0TestFirmware
+                firmwarePath = BoardType == BoardType.Fcat2
+                    ? GetTestFirmwarePath("fcat2_accel_c011_factory_test_20_03_2026.hex")
+                    : GetTestFirmwarePath(UseNoAccelC0TestFirmware
                     ? C0NoAccelTestFirmwareFileName
                     : C0TestFirmwareFileName);
             else
@@ -88,9 +92,11 @@ namespace FCatFlasher.Services
             string firmwarePath;
 
             if (device == "G0")
-                firmwarePath = GetTestFirmwarePath(G0TestFirmwareFileName);
+                firmwarePath = GetTestFirmwarePath(BoardType == BoardType.Fcat2 ? "fcat2_accel_c011_factory_test_20_03_2026.hex" : G0TestFirmwareFileName);
             else if (device == "C0")
-                firmwarePath = GetTestFirmwarePath(UseNoAccelC0TestFirmware
+                firmwarePath = BoardType == BoardType.Fcat2
+                    ? GetTestFirmwarePath("fcat2_accel_c011_factory_test_20_03_2026.hex")
+                    : GetTestFirmwarePath(UseNoAccelC0TestFirmware
                     ? C0NoAccelTestFirmwareFileName
                     : C0TestFirmwareFileName);
             else
