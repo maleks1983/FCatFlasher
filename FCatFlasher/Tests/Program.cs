@@ -111,8 +111,8 @@ internal static class Program
             "DIAGNOSTICS REPORT BEGIN", "CRC: OK", "SER: fcat2-001",
             "I2C_IO: OK", "ACC_IC: OK", "SW: OK", "BUZ: OK",
             "OUT_HS: OK", "OUT_LS: OK", "OUT_TV: OK", "EXT: OK",
-            "BAT: 3250", "LED_R: 1700", "LED_G: 2000",
-            "LED_Y: 2050", "PWM: 1565", "DIAGNOSTICS REPORT END"
+            "BAT: 3250", "LED_R: 2000", "LED_G: 1764",
+            "LED_Y: 1745", "PWM: 1565", "DIAGNOSTICS REPORT END"
         ];
 
         foreach (string line in report[..^1])
@@ -154,8 +154,8 @@ internal static class Program
             "DIAGNOSTICS REPORT BEGIN", "CRC: OK", "SER: fcat2-001",
             "I2C_IO: OK", "ACC_IC: OK", "SW: OK", "BUZ: OK",
             "OUT_HS: OK", "OUT_LS: OK", "OUT_TV: OK", "EXT: OK",
-            "BAT: 3250", "LED_R: 1700", "LED_G: 2000",
-            "LED_Y: 2050", "PWM: 1700", "DIAGNOSTICS REPORT END"
+            "BAT: 3250", "LED_R: 2000", "LED_G: 1764",
+            "LED_Y: 1745", "PWM: 1700", "DIAGNOSTICS REPORT END"
         ];
         bool? fcat2Result = null;
         foreach (string line in report) fcat2Result = fcat2.ProcessLine(line);
