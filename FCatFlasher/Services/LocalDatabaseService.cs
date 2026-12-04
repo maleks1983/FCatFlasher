@@ -192,6 +192,10 @@ namespace FCatFlasher.Services
             EnsureColumn(connection, "pending_device_registrations", "revision", "INTEGER NOT NULL DEFAULT 1");
             EnsureColumn(connection, "pending_box_reports", "revision", "INTEGER NOT NULL DEFAULT 1");
             EnsureColumn(connection, "pending_rework_registrations", "revision", "INTEGER NOT NULL DEFAULT 1");
+            // BOX_ADD: плата, додана в уже завершену коробку (box_serial - будь-яка плата цієї коробки).
+            EnsureColumn(connection, "pending_device_registrations", "operation", "TEXT NOT NULL DEFAULT 'ADD'");
+            EnsureColumn(connection, "pending_device_registrations", "box_number", "INTEGER NOT NULL DEFAULT 0");
+            EnsureColumn(connection, "pending_device_registrations", "box_serial", "TEXT NOT NULL DEFAULT ''");
             EnsureUniquePendingReworkSerials(connection);
         }
 
@@ -413,6 +417,110 @@ namespace FCatFlasher.Services
 
             command.ExecuteNonQuery();
         }
+
+/// <summary>
+/// "Додати плату в коробку", одна транзакція:
+/// реєстрація плати (BOX_ADD, на сервер іде через api/box-reports/add-board) і новий склад
+/// коробки (кількість, діапазон). Повертає true, якщо коробку вже було відправлено на сервер:
+/// тоді її оновить сам сервер, а локальний звіт повторно не відправляється.
+/// </summary>
+        public bool AddBoardToCompletedBox(string userId, BoxReport updatedBox, string boxSerial,
+            string serialNumber, string mcuId, string mcuName, string firmwareName, string firmwarePath)
+        {
+            string checksum = CalculateFirmwareChecksum(firmwarePath);
+            lock (_syncLock)
+            {
+                using var connection = OpenConnection();
+                using var transaction = connection.BeginTransaction();
+                bool synced;
+                using (var find = connection.CreateCommand())
+                {
+                    find.Transaction = transaction;
+                    find.CommandText = "SELECT is_synced FROM pending_box_reports WHERE id = $id;";
+                    find.Parameters.AddWithValue("$id", updatedBox.LocalId);
+                    object? value = find.ExecuteScalar();
+                    if (value == null || value == DBNull.Value)
+                        throw new InvalidOperationException($"Коробку № {updatedBox.BoxNumber} не знайдено в локальній базі.");
+                    synced = Convert.ToInt64(value) != 0;
+                }
+
+                using (var insert = connection.CreateCommand())
+                {
+                    insert.Transaction = transaction;
+                    insert.CommandText =
+                        """
+                        INSERT INTO pending_device_registrations
+                            (user_id, order_id, serial_number, mcu_id, mcu_name, firmware_name, firmware_path,
+                             firmware_checksum_sha256, registration_type, created_at_ticks,
+                             operation, box_number, box_serial)
+                        VALUES
+                            ($userId, '', $serialNumber, $mcuId, $mcuName, $firmwareName, $firmwarePath,
+                             $checksum, 'PRODUCTION', $createdAtTicks, 'BOX_ADD', $boxNumber, $boxSerial);
+                        """;
+                    insert.Parameters.AddWithValue("$userId", userId);
+                    insert.Parameters.AddWithValue("$serialNumber", serialNumber);
+                    insert.Parameters.AddWithValue("$mcuId", NormalizeMcuName(mcuId));
+                    insert.Parameters.AddWithValue("$mcuName", NormalizeMcuName(mcuName));
+                    insert.Parameters.AddWithValue("$firmwareName", firmwareName);
+                    insert.Parameters.AddWithValue("$firmwarePath", GetFileNameFromPath(firmwarePath));
+                    insert.Parameters.AddWithValue("$checksum", checksum);
+                    insert.Parameters.AddWithValue("$createdAtTicks", DateTime.Now.Ticks);
+                    insert.Parameters.AddWithValue("$boxNumber", updatedBox.BoxNumber);
+                    insert.Parameters.AddWithValue("$boxSerial", boxSerial);
+                    insert.ExecuteNonQuery();
+                }
+
+                using (var update = connection.CreateCommand())
+                {
+                    update.Transaction = transaction;
+                    // is_synced не змінюється: відправлену коробку оновлює сервер (BOX_ADD),
+                    // невідправлена піде на сервер уже з цією платою.
+                    update.CommandText =
+                        """
+                        UPDATE pending_box_reports
+                        SET quantity = $quantity,
+                            serial_numbers = $serialNumbers,
+                            first_serial = $firstSerial,
+                            last_serial = $lastSerial,
+                            revision = revision + 1
+                        WHERE id = $id;
+                        """;
+                    update.Parameters.AddWithValue("$quantity", updatedBox.Quantity);
+                    update.Parameters.AddWithValue("$serialNumbers", updatedBox.SerialNumbersText);
+                    update.Parameters.AddWithValue("$firstSerial", updatedBox.FirstSerial);
+                    update.Parameters.AddWithValue("$lastSerial", updatedBox.LastSerial);
+                    update.Parameters.AddWithValue("$id", updatedBox.LocalId);
+                    update.ExecuteNonQuery();
+                }
+
+                transaction.Commit();
+                return synced;
+            }
+        }
+
+/// <summary>
+/// Файл і SHA-256 виробничої прошивки, якою прошито плату (найновіша локальна реєстрація).
+/// </summary>
+        public (string FileName, string Checksum)? FindProductionFirmwareOfSerial(string serialNumber)
+        {
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                SELECT firmware_path, firmware_checksum_sha256
+                FROM pending_device_registrations
+                WHERE serial_number = $serial COLLATE NOCASE
+                  AND registration_type = 'PRODUCTION'
+                  AND firmware_path <> ''
+                ORDER BY id DESC
+                LIMIT 1;
+                """;
+            command.Parameters.AddWithValue("$serial", serialNumber);
+            using SqliteDataReader reader = command.ExecuteReader();
+            return reader.Read() ? (reader.GetString(0), reader.GetString(1)) : null;
+        }
+
+        public static string CalculateFileChecksum(string path) => CalculateFirmwareChecksum(path);
 
 /// <summary>
 /// Зберігає локальний звіт коробки, якщо API недоступний.
@@ -963,7 +1071,8 @@ namespace FCatFlasher.Services
         {
             var pending = new List<(int Id, string UserId, string SerialNumber, string McuId,
                 string McuName, string FirmwareName, string FirmwarePath,
-                string FirmwareChecksumSha256, string RegistrationType, long Revision)>();
+                string FirmwareChecksumSha256, string RegistrationType, long Revision,
+                string Operation, int BoxNumber, string BoxSerial)>();
 
             using var connection = OpenConnection();
             using var selectCommand = connection.CreateCommand();
@@ -971,7 +1080,8 @@ namespace FCatFlasher.Services
             selectCommand.CommandText =
                 """
                 SELECT id, user_id, serial_number, mcu_id, mcu_name, firmware_name,
-                       firmware_path, firmware_checksum_sha256, registration_type, revision
+                       firmware_path, firmware_checksum_sha256, registration_type, revision,
+                       operation, box_number, box_serial
                 FROM pending_device_registrations
                 WHERE is_synced = 0
                 ORDER BY id;
@@ -992,7 +1102,10 @@ namespace FCatFlasher.Services
                         reader.GetString(6),
                         reader.GetString(7),
                         reader.GetString(8),
-                        reader.GetInt64(9)));
+                        reader.GetInt64(9),
+                        reader.GetString(10),
+                        reader.GetInt32(11),
+                        reader.GetString(12)));
                 }
             }
 
@@ -1000,15 +1113,27 @@ namespace FCatFlasher.Services
             {
                 try
                 {
-                    apiService.AddDeviceRegistration(
-                        item.UserId,
-                        item.SerialNumber,
-                        item.McuId,
-                        item.McuName,
-                        item.FirmwareName,
-                        item.FirmwarePath,
-                        item.FirmwareChecksumSha256,
-                        item.RegistrationType);
+                    if (item.Operation == "BOX_ADD")
+                        apiService.AddBoardToBox(
+                            item.UserId,
+                            item.BoxNumber,
+                            item.BoxSerial,
+                            item.SerialNumber,
+                            item.McuId,
+                            item.McuName,
+                            item.FirmwareName,
+                            item.FirmwarePath,
+                            item.FirmwareChecksumSha256);
+                    else
+                        apiService.AddDeviceRegistration(
+                            item.UserId,
+                            item.SerialNumber,
+                            item.McuId,
+                            item.McuName,
+                            item.FirmwareName,
+                            item.FirmwarePath,
+                            item.FirmwareChecksumSha256,
+                            item.RegistrationType);
 
                     MarkSynced("pending_device_registrations", item.Id, item.Revision);
                 }

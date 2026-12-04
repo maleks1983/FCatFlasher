@@ -1,7 +1,7 @@
 <Window x:Class="FCatFlasher.BoardTypeWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Тип плати" Width="360" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner">
   <StackPanel Margin="18">
     <TextBlock Text="Оберіть тип плати перед початком операції:" Margin="0,0,0,12" />
-    <ComboBox x:Name="BoardCombo" Height="30" SelectedIndex="0">
+    <ComboBox x:Name="BoardCombo" Height="30" SelectedIndex="0" VerticalContentAlignment="Center">
       <ComboBoxItem Content="FCAT" />
       <ComboBoxItem Content="FCAT2" />
     </ComboBox>

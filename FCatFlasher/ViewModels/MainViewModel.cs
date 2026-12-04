@@ -77,6 +77,9 @@ namespace FCatFlasher.ViewModels
         private bool _startingFlashAfterSerial;
         private bool _retryingProductionBoard;
         private PendingBoxReplacement? _pendingBoxReplacement;
+        // "Додати плату в коробку": одна плата, прошита прошивкою коробки і записана в цю коробку.
+        private PendingBoxAddition? _pendingBoxAddition;
+        private bool _boxAdditionSaved;
         private readonly object _backgroundSyncLock = new();
         private bool _backgroundSyncRunning;
         private bool _backgroundSyncRequested;
@@ -123,6 +126,7 @@ namespace FCatFlasher.ViewModels
         public RelayCommand TestFirmwareCommand { get; }
         public RelayCommand TestOnlyCommand { get; }
         public RelayCommand TestReplacementCommand { get; }
+        public RelayCommand AddBoardToBoxCommand { get; }
         public RelayCommand FlashCommand { get; }
         public RelayCommand SingleFlashCommand { get; }
         public RelayCommand ReflashCommand { get; }
@@ -411,6 +415,7 @@ namespace FCatFlasher.ViewModels
                 TestFirmwareCommand.RaiseCanExecuteChanged();
                 TestOnlyCommand.RaiseCanExecuteChanged();
                 TestReplacementCommand.RaiseCanExecuteChanged();
+                AddBoardToBoxCommand.RaiseCanExecuteChanged();
                 FlashCommand.RaiseCanExecuteChanged();
                 ReflashCommand.RaiseCanExecuteChanged();
                 ReflashTestFirmwareCommand.RaiseCanExecuteChanged();
@@ -635,6 +640,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 },
                 () => !IsBusy);
 
+            AddBoardToBoxCommand = new RelayCommand(
+                async () => await StartBoxAddition(null),
+                () => !IsBusy);
+
             FlashCommand = new RelayCommand(
                 async () =>
                 {
@@ -731,7 +740,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             );
 
             DeleteLocalDataRowCommand = new RelayCommand<LocalDataRow>(DeleteLocalDataRow);
-            AddBoxBoardCommand = new RelayCommand<LocalDataRow>(row => EditCompletedBox(row, replace: false));
+            AddBoxBoardCommand = new RelayCommand<LocalDataRow>(async row => await AddBoardToBoxFromRow(row));
             RefreshComPortsCommand = new RelayCommand(RefreshComPorts);
             BrowseFirmwareCommand = new RelayCommand(BrowseFirmware);
             BrowseG0FirmwareCommand = new RelayCommand(BrowseG0Firmware);
@@ -795,6 +804,22 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 IsBusy = false;
             }
         }
+
+        private long _reworkTaskId;
+        public long ReworkTaskId
+        {
+            get => _reworkTaskId;
+            private set
+            {
+                _reworkTaskId = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(ReworkTaskIdText));
+            }
+        }
+
+        public string ReworkTaskIdText => ReworkTaskId > 0
+            ? ReworkTaskId.ToString(CultureInfo.InvariantCulture)
+            : string.Empty;
 
         public string ReworkProductName
         {
@@ -1035,6 +1060,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             _diagnosticsParser.BoardType = _boardType.DisplayName();
             _testFirmwareService.BoardType = _boardType;
 
+            ReworkTaskId = window.TaskId;
             ReworkOrderId = window.OrderId;
             ReworkProductName = window.ProductName;
             ReworkQuantity = window.Quantity;
@@ -1205,7 +1231,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
         {
             string serial = !string.IsNullOrWhiteSpace(_currentBoardSerial)
                 ? _currentBoardSerial
-                : _pendingBoxReplacement?.SerialNumber ?? ScannedSerial.Trim();
+                : _pendingBoxAddition?.Serial ?? _pendingBoxReplacement?.SerialNumber ?? ScannedSerial.Trim();
 
             if (_boardType == BoardType.Fcat2)
                 serial = NormalizeFcat2Serial(serial);
@@ -2148,7 +2174,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 ProgressValue = 90;
                 Log += "Прошивка...\n";
 
-                string boardValidation = FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), FirmwarePath);
+                string boardValidation = FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), ProductionFirmwarePath);
                 if (!string.IsNullOrEmpty(boardValidation))
                 {
                     await HandleFirmwareValidationFailure(boardValidation);
@@ -2156,20 +2182,20 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 }
 
                 FirmwareService.ProductionFlashSessionResult result =
-                    await FlashProductionFirmwareSessionWithRecovery(FirmwarePath);
+                    await FlashProductionFirmwareSessionWithRecovery(ProductionFirmwarePath);
 
                 _currentDeviceType = result.DeviceType;
 
                 if (FirmwareResult.IsFailure(result.Output))
                 {
                     if (IsKnownDeviceType(result.DeviceType) &&
-                        FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), FirmwarePath).Length > 0)
+                        FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), ProductionFirmwarePath).Length > 0)
                     {
-                        await HandleFirmwareValidationFailure(FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), FirmwarePath));
+                        await HandleFirmwareValidationFailure(FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), ProductionFirmwarePath));
                         return;
                     }
                     if (IsKnownDeviceType(result.DeviceType) &&
-                        FirmwareCompatibility.Validate(result.DeviceType, FirmwarePath).Length > 0)
+                        FirmwareCompatibility.Validate(result.DeviceType, ProductionFirmwarePath).Length > 0)
                     {
                         await HandleFirmwareValidationFailure(result.Output);
                         return;
@@ -2189,7 +2215,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
                 Log += result.Output + "\n";
 
-                await CompleteSuccessfulFlash(FirmwarePath);
+                await CompleteSuccessfulFlash(ProductionFirmwarePath);
             }
             catch (OperationCanceledException)
             {
@@ -2320,6 +2346,19 @@ MainViewModelHelpers.ShowTestErrorDialog,
             Log += "Прошивку завершено\n";
 
             Log += ">>> Заберіть плату зі стенда...\n";
+
+            if (_pendingBoxAddition != null && _boxAdditionSaved)
+            {
+                // One board only: the cycle ends here (no restart).
+                Status = "Power off";
+                await _stand.SendCommand("POWER_OFF", PowerOffBeforeRestartDelayMs);
+                LogCurrentBoardCycleTime();
+                Status = "Box updated";
+                MessageBox.Show(
+                    $"Плату {_pendingBoxAddition.Serial} прошито і додано в коробку № {_pendingBoxAddition.BoxNumber}.",
+                    "Додати плату в коробку", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
 
             if (_workMode == WorkMode.Production)
             {
@@ -2723,55 +2762,123 @@ MainViewModelHelpers.ShowTestErrorDialog,
             }
         }
 
-        private void EditCompletedBox(LocalDataRow? row, bool replace)
+        /// <summary>
+        /// Path to the firmware of the production flash: the box's firmware for "Додати плату в коробку".
+        /// </summary>
+        private string ProductionFirmwarePath => _pendingBoxAddition?.FirmwarePath ?? FirmwarePath;
+
+        private async Task AddBoardToBoxFromRow(LocalDataRow? row)
         {
-            if (row == null || !row.CanEditBox || row.KeyBoxReportId <= 0)
+            if (row == null || row.KeyBoxReportId <= 0 || IsBusy)
                 return;
 
             BoxReport? report = _localDatabaseService.LoadPendingBoxReports()
-                .FirstOrDefault(item => item.LocalId == row.KeyBoxReportId && !item.IsSynced);
-            if (report == null)
-            {
-                MessageBox.Show(
-                    "Коробку вже синхронізовано або її локальні дані змінилися. Оновіть таблицю.",
-                    "Редагування коробки", MessageBoxButton.OK, MessageBoxImage.Information);
-                LoadLocalDataForCurrentTab();
-                return;
-            }
+                .FirstOrDefault(item => item.LocalId == row.KeyBoxReportId);
+            await StartBoxAddition(report?.BoxNumber);
+        }
 
-            var window = new global::FCatFlasher.EditBoxBoardWindow(report.BoxNumber, replace)
+        /// <summary>
+        /// "Додати плату в коробку": коробку закрили без однієї плати. Плата на стенді проходить
+        /// тест і прошивку прошивкою коробки, після чого записується в цю коробку
+        /// (кількість + 1, новий діапазон) локально і на сервері (BOX_ADD).
+        /// </summary>
+        private async Task StartBoxAddition(int? boxNumber)
+        {
+            if (IsBusy || !SelectBoardType())
+                return;
+
+            string serialFormat = _boardType == BoardType.Fcat2 ? "V + 7 цифр" : "D + 7 цифр";
+            var window = new global::FCatFlasher.BoxAdditionWindow(
+                _localDatabaseService, FirmwarePath,
+                IsProductionSerialValid,
+                serial => _boardType == BoardType.Fcat2 ? NormalizeFcat2Serial(serial) : serial.Trim(),
+                serialFormat, boxNumber)
             {
                 Owner = Application.Current.MainWindow
             };
-            if (window.ShowDialog() != true)
+            if (window.ShowDialog() != true || window.SelectedBox == null)
                 return;
 
-            bool valid = replace
-                ? BoxReportEditor.TryReplace(report, window.OldSerial, window.NewSerial, out BoxReport updated, out string error)
-                : BoxReportEditor.TryAdd(report, window.NewSerial, out updated, out error);
-
-            if (!valid)
-            {
-                MessageBox.Show(error, "Редагування коробки", MessageBoxButton.OK, MessageBoxImage.Warning);
+            if (!EnsureConnected())
                 return;
-            }
+
+            BoxReport box = window.SelectedBox;
+            _pendingBoxAddition = new PendingBoxAddition(box.LocalId, box.BoxNumber, box.FirmwareName,
+                window.FirmwarePath, window.Serial);
+            _boxAdditionSaved = false;
+            _workMode = WorkMode.Production;
+            _singleProductionFlash = true;
+            _measureBoardCycleTime = true;
+            _startRunTimerOnBoardDetected = true;
+            _stlinkSelectedForRun = false;
+            ResetRunTimer();
+            Log += $"=== ДОДАВАННЯ ПЛАТИ {window.Serial} В КОРОБКУ № {box.BoxNumber}, " +
+                   $"прошивка {System.IO.Path.GetFileName(window.FirmwarePath)} ===\n";
 
             try
             {
-                if (!_localDatabaseService.UpdatePendingBoxReport(report.LocalId, updated))
-                    throw new InvalidOperationException("Коробку вже синхронізовано або змінено.");
+                await StartFullCycle();
+            }
+            finally
+            {
+                _pendingBoxAddition = null;
+                _boxAdditionSaved = false;
+                _singleProductionFlash = false;
+                _measureBoardCycleTime = false;
+            }
+        }
 
-                _boxTracking.LoadReports(_localDatabaseService.LoadPendingBoxReports());
-                LoadLocalDataForCurrentTab();
-                string action = replace ? $"{window.OldSerial} замінено на {window.NewSerial}" : $"додано {window.NewSerial}";
-                Log += $"=== КОРОБКА № {report.BoxNumber}: {action} ===\n";
+        /// <summary>
+        /// Записує прошиту плату в коробку: реєстрація BOX_ADD і новий склад коробки в одній транзакції.
+        /// </summary>
+        private void SaveBoxAddition(string firmwarePath)
+        {
+            PendingBoxAddition addition = _pendingBoxAddition!;
+            BoxReport? box = _localDatabaseService.LoadPendingBoxReports()
+                .FirstOrDefault(item => item.LocalId == addition.BoxLocalId);
+            if (box == null)
+                throw new RegistrationException($"Плату {addition.Serial} прошито, але не записано в коробку.",
+                    new InvalidOperationException($"Коробку № {addition.BoxNumber} не знайдено в локальній базі."));
+
+            BoxReport? other = _localDatabaseService.LoadPendingBoxReports()
+                .FirstOrDefault(item => BoxReportEditor.Contains(item, addition.Serial));
+            if (other != null)
+                throw new RegistrationException($"Плату {addition.Serial} прошито, але не записано в коробку.",
+                    new InvalidOperationException($"Плата вже є в коробці № {other.BoxNumber}."));
+
+            if (!BoxReportEditor.TryAdd(box, addition.Serial, out BoxReport updated, out string error))
+                throw new RegistrationException($"Плату {addition.Serial} прошито, але не записано в коробку.",
+                    new InvalidOperationException(error));
+
+            bool boxWasSynced;
+            try
+            {
+                boxWasSynced = _localDatabaseService.AddBoardToCompletedBox(
+                    _currentUser.Id, updated, BoxReportEditor.Expand(box.SerialNumbersText).FirstOrDefault() ?? "",
+                    addition.Serial, GetCurrentMcuId(), GetCurrentMcuName(), addition.FirmwareName, firmwarePath);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "Не вдалося оновити коробку",
-                    MessageBoxButton.OK, MessageBoxImage.Error);
+                throw new RegistrationException(
+                    $"Плату {addition.Serial} прошито, але не записано в коробку № {addition.BoxNumber}. " +
+                    "Цикл зупинено; перевірте локальну базу.", ex);
             }
+
+            _boxAdditionSaved = true;
+            IncrementTodayCounter(GetCurrentRegistrationType());
+            _boxTracking.LoadReports(_localDatabaseService.LoadPendingBoxReports());
+            LoadLocalDataForCurrentTab();
+            Log += $"=== КОРОБКА № {addition.BoxNumber}: додано {addition.Serial}, " +
+                   $"тепер {updated.Quantity} шт. ({updated.SerialNumbersText}) ===\n";
+            Log += boxWasSynced
+                ? "Коробку вже відправлено на сервер: сервер оновить її під час синхронізації.\n"
+                : "Коробка ще не на сервері: вона піде на сервер уже з цією платою.\n";
+            if (!_currentUser.IsOffline)
+                ScheduleBackgroundSync();
         }
+
+        private sealed record PendingBoxAddition(int BoxLocalId, int BoxNumber, string FirmwareName,
+            string FirmwarePath, string Serial);
 
         private async Task StartBoxReplacement()
         {
@@ -2836,6 +2943,12 @@ MainViewModelHelpers.ShowTestErrorDialog,
             if (_workMode == WorkMode.TestFirmware)
             {
                 await RegisterTestDeviceInDatabase();
+                return;
+            }
+
+            if (_pendingBoxAddition != null && _workMode == WorkMode.Production)
+            {
+                SaveBoxAddition(firmwarePath);
                 return;
             }
 
@@ -3032,6 +3145,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             G0FirmwarePath = settings.G0FirmwarePath;
             C0FirmwarePath = settings.C0FirmwarePath;
             ReworkOrderId = settings.ReworkOrderId;
+            ReworkTaskId = settings.ReworkTaskId;
             TestFirmwareDirectory = settings.TestFirmwareDirectory;
             ApiBaseUrl = settings.ApiBaseUrl;
             FastRdp = settings.FastRdp;
@@ -3056,6 +3170,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 G0FirmwarePath = G0FirmwarePath,
                 C0FirmwarePath = C0FirmwarePath,
                 ReworkOrderId = ReworkOrderId,
+                ReworkTaskId = ReworkTaskId,
                 TestFirmwareDirectory = TestFirmwareDirectory,
                 ApiBaseUrl = ApiBaseUrl,
                 FastRdp = FastRdp,

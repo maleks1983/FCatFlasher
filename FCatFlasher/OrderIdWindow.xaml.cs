@@ -18,6 +18,7 @@ namespace FCatFlasher
             OrderComboBox.Focus();
         }
 
+        public long TaskId { get; private set; }
         public string OrderId { get; private set; } = string.Empty;
         public string FirmwareName { get; private set; } = string.Empty;
         public string ProductName { get; private set; } = string.Empty;
@@ -52,6 +53,7 @@ namespace FCatFlasher
                 return;
             }
 
+            TaskId = order.TaskId;
             OrderId = order.RegistrationOrderId;
             ProductName = order.ProductName;
             Quantity = order.Quantity;

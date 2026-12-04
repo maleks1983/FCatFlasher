@@ -33,7 +33,7 @@
         </StackPanel>
         <StackPanel Grid.Row="4" Margin="0,10,0,0">
             <TextBlock Text="Тип плати" Margin="0,0,0,4" />
-            <ComboBox x:Name="BoardTypeComboBox" Height="30" SelectedIndex="0">
+            <ComboBox x:Name="BoardTypeComboBox" Height="30" SelectedIndex="0" VerticalContentAlignment="Center">
                 <ComboBoxItem Content="FCAT" /><ComboBoxItem Content="FCAT2" />
             </ComboBox>
         </StackPanel>

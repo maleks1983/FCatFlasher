@@ -91,6 +91,46 @@ namespace FCatFlasher.Services
         }
 
 /// <summary>
+/// "Додати плату в коробку": сервер реєструє плату і додає її в завершену коробку
+/// (кількість + 1, новий діапазон). Повтор того самого запиту нічого не змінює.
+/// Старий сервер без цього API: плата реєструється як звичайна прошивка.
+/// </summary>
+        public void AddBoardToBox(
+            string userId,
+            int boxNumber,
+            string boxSerial,
+            string serialNumber,
+            string mcuId,
+            string mcuName,
+            string firmwareName,
+            string firmwarePath,
+            string firmwareChecksumSha256)
+        {
+            try
+            {
+                Post(
+                    "api/box-reports/add-board",
+                    new BoxBoardAdditionRequest(
+                        userId,
+                        boxNumber,
+                        boxSerial,
+                        serialNumber,
+                        mcuId,
+                        mcuName,
+                        firmwareName,
+                        firmwarePath,
+                        firmwareChecksumSha256,
+                        Environment.MachineName));
+            }
+            catch (HttpRequestException ex) when (
+                ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed)
+            {
+                AddDeviceRegistration(userId, serialNumber, mcuId, mcuName, firmwareName,
+                    firmwarePath, firmwareChecksumSha256, "PRODUCTION");
+            }
+        }
+
+/// <summary>
 /// Надсилає результат rework-прошивки для конкретного замовлення.
 /// </summary>
         public void AddReworkRegistration(
@@ -423,6 +463,18 @@ namespace FCatFlasher.Services
             string SerialNumbersText,
             string FirstSerial,
             string LastSerial,
+            string StationName);
+
+        private sealed record BoxBoardAdditionRequest(
+            string UserId,
+            int BoxNumber,
+            string BoxSerial,
+            string SerialNumber,
+            string McuId,
+            string McuName,
+            string FirmwareName,
+            string FirmwarePath,
+            string FirmwareChecksumSha256,
             string StationName);
 
         private sealed record ReworkRegistrationRequest(

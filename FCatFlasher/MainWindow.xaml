@@ -53,45 +53,82 @@
                 SelectionChanged="TabControl_SelectionChanged">
 
                 <TabItem Header="Тестова прошивка">
-                    <!--  Was a Viewbox with Stretch="Fill" and absolute margins: the buttons were stretched
-                          and moved with the window size. Now a plain 2 x 2 grid of equal buttons.  -->
-                    <StackPanel Margin="10">
-                        <TextBlock Margin="0,0,0,12" Text="Заливає тестову прошивку автоматично залежно від MCU" />
-                        <Grid HorizontalAlignment="Left">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="220" />
-                                <ColumnDefinition Width="220" />
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto" />
-                                <RowDefinition Height="Auto" />
-                            </Grid.RowDefinitions>
-                            <Button Grid.Row="0" Grid.Column="0" Style="{DynamicResource ActionButton}"
-                                    Command="{Binding TestFirmwareCommand}" Content="Залити тестову прошивку" />
-                            <Button Grid.Row="0" Grid.Column="1" Style="{DynamicResource ActionButton}"
-                                    Command="{Binding TestReplacementCommand}" Content="Заміна плати" />
-                            <Button Grid.Row="1" Grid.Column="0" Style="{DynamicResource ActionButton}"
-                                    Command="{Binding TestOnlyCommand}" Content="Тестування" />
-                            <Button Grid.Row="1" Grid.Column="1" Style="{DynamicResource ActionButton}"
-                                    Command="{Binding StopCommand}" Content="Стоп" />
-                        </Grid>
-                    </StackPanel>
+                    <!--  Same layout as PCBTester's Administrative tab: two sections side by side
+                          (they wrap one under the other when the window is narrow).  -->
+                    <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                        <WrapPanel Margin="14,12,14,8">
+                            <StackPanel Width="470" Margin="0,0,30,16">
+                                <TextBlock FontSize="16" FontWeight="Bold" Text="Ручне тестування стенда" />
+                                <StackPanel Margin="0,20,0,0" Orientation="Horizontal">
+                                    <Button
+                                        Width="200"
+                                        Height="38"
+                                        Margin="0,0,12,0"
+                                        Command="{Binding TestFirmwareCommand}"
+                                        Content="Залити тестову прошивку" />
+                                    <Button
+                                        Width="130"
+                                        Height="38"
+                                        Margin="0,0,12,0"
+                                        Command="{Binding TestOnlyCommand}"
+                                        Content="Тестування" />
+                                    <Button
+                                        Width="110"
+                                        Height="38"
+                                        Command="{Binding StopCommand}"
+                                        Content="Стоп" />
+                                </StackPanel>
+                                <TextBlock
+                                    Margin="0,18,0,0"
+                                    Foreground="Gray"
+                                    Text="Тестова прошивка заливається автоматично залежно від MCU. Тестування лише перевіряє плату: прошивка і коробки не змінюються."
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <StackPanel Width="332" Margin="0,0,0,16">
+                                <TextBlock FontSize="16" FontWeight="Bold" Text="Операції з платою" />
+                                <StackPanel Margin="0,20,0,0" Orientation="Horizontal">
+                                    <Button
+                                        Width="160"
+                                        Height="38"
+                                        Margin="0,0,12,0"
+                                        Command="{Binding TestReplacementCommand}"
+                                        Content="Заміна плати" />
+                                    <Button
+                                        Width="160"
+                                        Height="38"
+                                        Command="{Binding SingleFlashCommand}"
+                                        Content="Одинична прошивка" />
+                                </StackPanel>
+                                <Button
+                                    Height="38"
+                                    Margin="0,12,0,0"
+                                    Command="{Binding AddBoardToBoxCommand}"
+                                    Content="Додати плату в коробку" />
+                                <TextBlock
+                                    Margin="0,18,0,0"
+                                    Foreground="Gray"
+                                    Text="«Додати плату в коробку»: плата на стенді проходить тест і прошивку прошивкою коробки, після чого записується в завершену коробку (кількість і діапазон оновлюються локально і на сервері)."
+                                    TextWrapping="Wrap" />
+                            </StackPanel>
+                        </WrapPanel>
+                    </ScrollViewer>
                 </TabItem>
 
                 <TabItem Header="Прошивка">
                     <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                    <Grid Margin="10">
+                        <Grid Margin="10">
 
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition Width="320" />
-                        </Grid.ColumnDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="320" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel>
+                            <StackPanel>
 
-                            <TextBlock Margin="0,0,0,5" Text="Серійний номер" />
+                                <TextBlock Margin="0,0,0,5" Text="Серійний номер" />
 
-                            <TextBox
+                                <TextBox
                                 x:Name="ProductionSerialTextBox"
                                 Width="220"
                                 Height="25"
@@ -103,224 +140,238 @@
                                 IsEnabledChanged="SerialTextBox_IsEnabledChanged"
                                 TextChanged="SerialTextBox_TextChanged" />
 
-                            <TextBlock Margin="0,0,0,5" Text="Прошивка" />
+                                <TextBlock Margin="0,0,0,5" Text="Прошивка" />
 
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox
                                     MinHeight="28"
                                     Margin="0,0,8,0"
                                     VerticalContentAlignment="Center"
                                     Text="{Binding FirmwarePath, UpdateSourceTrigger=PropertyChanged}" />
-                                <Button
+                                    <Button
                                     Grid.Column="1"
                                     Style="{DynamicResource FieldButton}"
                                     Command="{Binding BrowseFirmwareCommand}"
                                     Content="Обрати" />
-                            </Grid>
+                                </Grid>
 
-                            <WrapPanel Margin="0,15,0,0">
-                                <Button Style="{DynamicResource ActionButton}" Command="{Binding FlashCommand}" Content="Запустити цикл" />
-                                <Button Style="{DynamicResource ActionButton}" Command="{Binding SingleFlashCommand}" Content="Одинична прошивка" />
-                                <Button Style="{DynamicResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
-                                <Button Style="{DynamicResource ActionButton}" Command="{Binding NewProductionBoxCommand}" Content="Нова коробка" />
-                            </WrapPanel>
+                                <WrapPanel Margin="0,15,0,0">
+                                    <Button Style="{DynamicResource ActionButton}" Command="{Binding FlashCommand}" Content="Запустити цикл" />
+                                    <Button Style="{DynamicResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
+                                    <Button Style="{DynamicResource ActionButton}" Command="{Binding NewProductionBoxCommand}" Content="Нова коробка" />
+                                </WrapPanel>
 
-                        </StackPanel>
+                            </StackPanel>
 
-                        <Border
+                            <Border
                             Grid.Column="1"
                             Margin="12,0,0,0"
                             Padding="10"
                             BorderBrush="Gray"
                             BorderThickness="1">
 
-                            <StackPanel>
-                                <TextBlock
+                                <StackPanel>
+                                    <TextBlock
                                     Margin="0,0,0,10"
                                     FontSize="16"
                                     FontWeight="Bold"
                                     Text="Обрано для циклу" />
 
-                                <TextBlock Margin="0,0,0,5" Text="Назва продукту" />
+                                    <TextBlock Margin="0,0,0,5" Text="Назва продукту" />
 
-                                <TextBlock
+                                    <TextBlock
                                     MinHeight="24"
                                     Margin="0,0,0,10"
                                     Padding="4"
                                     Background="#F2F2F2"
                                     Text="{Binding FirmwareName}" />
 
-                                <TextBlock Margin="0,0,0,5" Text="Кількість в коробці" />
+                                    <TextBlock Margin="0,0,0,5" Text="Кількість в коробці" />
 
-                                <TextBlock
+                                    <TextBlock
                                     MinHeight="24"
                                     Padding="4"
                                     Background="#F2F2F2"
                                     Text="{Binding BoxQuantityText}" />
 
-                                <TextBlock Margin="0,16,0,0" Text="{Binding Status, StringFormat=Статус: \{0\}}" />
-                            </StackPanel>
+                                    <TextBlock Margin="0,16,0,0" Text="{Binding Status, StringFormat=Статус: \{0\}}" />
+                                </StackPanel>
 
-                        </Border>
+                            </Border>
 
-                    </Grid>
+                        </Grid>
                     </ScrollViewer>
                 </TabItem>
 
                 <TabItem Header="Перепрошивка">
                     <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                    <Grid Margin="10">
+                        <Grid Margin="10">
 
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition />
-                            <ColumnDefinition Width="320" />
-                        </Grid.ColumnDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="320" />
+                            </Grid.ColumnDefinitions>
 
-                        <StackPanel>
+                            <StackPanel>
+                                <!--  Serial number on the left; status takes the rest of the width and the full height of the row.  -->
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
 
-                            <TextBlock Margin="0,0,0,5" Text="Серійний номер" />
+                                    <StackPanel>
+                                        <TextBlock Margin="0,0,0,5" Text="Серійний номер" />
+                                        <TextBox
+                                        x:Name="ReflashSerialTextBox"
+                                        Width="220"
+                                        HorizontalAlignment="Left"
+                                        VerticalContentAlignment="Center"
+                                        FontSize="25"
+                                        IsEnabled="{Binding IsSerialInputEnabled}"
+                                        IsEnabledChanged="SerialTextBox_IsEnabledChanged"
+                                        Text="{Binding ScannedSerial, UpdateSourceTrigger=PropertyChanged}"
+                                        TextChanged="SerialTextBox_TextChanged" />
+                                    </StackPanel>
 
-                            <TextBox
-                            x:Name="ReflashSerialTextBox"
-                            Width="220"
-                            Margin="0,0,0,10"
-                            HorizontalAlignment="Left"
-                            FontSize="25"
-                            IsEnabled="{Binding IsSerialInputEnabled}"
-                            Text="{Binding ScannedSerial, UpdateSourceTrigger=PropertyChanged}"
-                            IsEnabledChanged="SerialTextBox_IsEnabledChanged"
-                            TextChanged="SerialTextBox_TextChanged" />
+                                    <Border
+                                    Grid.Column="1"
+                                    Margin="12,0,0,0"
+                                    Padding="10,4"
+                                    Background="#F2F2F2"
+                                    BorderBrush="White"
+                                    BorderThickness="1">
+                                        <DockPanel>
+                                            <TextBlock DockPanel.Dock="Top" Text="Статус" HorizontalAlignment="Center" />
+                                            <TextBlock
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center"
+                                            FontSize="22"
+                                            FontWeight="SemiBold"
+                                            Text="{Binding Status}"
+                                            TextTrimming="CharacterEllipsis" />
+                                        </DockPanel>
+                                    </Border>
+                                </Grid>
 
-                            <TextBlock Margin="0,0,0,5" Text="Прошивка G0" />
 
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox
+                                <TextBlock Margin="0,0,0,5" Text="Прошивка G0" />
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox
                                     MinHeight="28"
                                     Margin="0,0,8,0"
                                     VerticalContentAlignment="Center"
                                     IsReadOnly="True"
                                     Text="{Binding G0FirmwareFileName, Mode=OneWay}" />
-                                <Button
+                                    <Button
                                     Grid.Column="1"
                                     Style="{DynamicResource FieldButton}"
                                     Command="{Binding BrowseG0FirmwareCommand}"
                                     Content="Обрати" />
-                            </Grid>
+                                </Grid>
 
-                            <TextBlock Margin="0,0,0,5" Text="Прошивка C0" />
+                                <TextBlock Margin="0,0,0,5" Text="Прошивка C0" />
 
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBox
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox
                                     MinHeight="28"
                                     Margin="0,0,8,0"
                                     VerticalContentAlignment="Center"
                                     IsReadOnly="True"
                                     Text="{Binding C0FirmwareFileName, Mode=OneWay}" />
-                                <Button
+                                    <Button
                                     Grid.Column="1"
                                     Style="{DynamicResource FieldButton}"
                                     Command="{Binding BrowseC0FirmwareCommand}"
                                     Content="Обрати" />
-                            </Grid>
+                                </Grid>
 
-                            <CheckBox
+                                <CheckBox
                             Margin="0,0,0,10"
                             IsChecked="{Binding UseNoAccelC0TestFirmware, UpdateSourceTrigger=PropertyChanged}"
                             Content="Без аксельна прошивка" />
 
-                            <WrapPanel>
-                                <Button Style="{DynamicResource ActionButton}" Command="{Binding ReflashCommand}" Content="Перепрошити" />
-                                <Button Style="{DynamicResource ActionButton}" Command="{Binding ReflashTestFirmwareCommand}" Content="Тестова перепрошивка" />
-                                <Button Style="{DynamicResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
-                            </WrapPanel>
+                                <WrapPanel>
+                                    <Button Style="{DynamicResource ActionButton}" Command="{Binding ReflashCommand}" Content="Перепрошити" />
+                                    <Button Style="{DynamicResource ActionButton}" Command="{Binding ReflashTestFirmwareCommand}" Content="Тестова перепрошивка" />
+                                    <Button Style="{DynamicResource ActionButton}" Command="{Binding StopCommand}" Content="Стоп" />
+                                </WrapPanel>
 
-                        </StackPanel>
+                            </StackPanel>
 
-                        <Border
+                            <Border
                             Grid.Column="1"
                             Margin="12,0,0,0"
-                            Padding="10"
+                            Padding="12,10"
                             BorderBrush="Gray"
                             BorderThickness="1">
 
-                            <StackPanel>
-                                <TextBlock
-                                    Margin="0,0,0,10"
+                                <!--  Compact: label and value on one row (was a tall stack of labelled fields).  -->
+                                <Grid>
+                                    <Grid.Resources>
+                                        <Style x:Key="ReworkLabel" TargetType="TextBlock">
+                                            <Setter Property="Margin" Value="0,0,10,8" />
+                                            <Setter Property="VerticalAlignment" Value="Center" />
+                                            <Setter Property="Foreground" Value="Gray" />
+                                        </Style>
+                                        <Style x:Key="ReworkValue" TargetType="TextBlock">
+                                            <Setter Property="Margin" Value="0,0,0,8" />
+                                            <Setter Property="VerticalAlignment" Value="Center" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                                            <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                        </Style>
+                                    </Grid.Resources>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+
+                                    <TextBlock
+                                    Grid.ColumnSpan="2"
+                                    Margin="0,0,0,12"
                                     FontSize="16"
                                     FontWeight="Bold"
                                     Text="Обрано для перепрошивки" />
 
-                                <TextBlock Margin="0,0,0,5" Text="Номер посилки" />
+                                    <TextBlock Grid.Row="1" Style="{StaticResource ReworkLabel}" Text="ID задачі" Margin="0,8,10,8" />
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource ReworkValue}" Text="{Binding ReworkTaskIdText}" />
 
-                                <TextBlock
-                                    MinHeight="24"
-                                    Margin="0,0,0,10"
-                                    Padding="4"
-                                    Background="#F2F2F2"
-                                    Text="{Binding ReworkOrderId}" />
+                                    <TextBlock Grid.Row="2" Style="{StaticResource ReworkLabel}" Text="Номер посилки" Margin="0,8,10,8" />
+                                    <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource ReworkValue}" Text="{Binding ReworkOrderId}" />
 
-                                <TextBlock Margin="0,0,0,5" Text="Продукт" />
+                                    <TextBlock Grid.Row="3" Style="{StaticResource ReworkLabel}" Text="Продукт" Margin="0,8,10,8" />
+                                    <TextBlock Grid.Row="3" Grid.Column="1" Style="{StaticResource ReworkValue}" Text="{Binding ReworkProductName}" />
 
-                                <TextBlock
-                                    MinHeight="24"
-                                    Margin="0,0,0,10"
-                                    Padding="4"
-                                    Background="#F2F2F2"
-                                    Text="{Binding ReworkProductName}" />
+                                    <TextBlock Grid.Row="4" Style="{StaticResource ReworkLabel}" Text="Кількість" Margin="0,8,10,8" />
+                                    <TextBlock Grid.Row="4" Grid.Column="1" Style="{StaticResource ReworkValue}" Text="{Binding ReworkQuantityText}" />
 
-                                <TextBlock Margin="0,0,0,5" Text="Назва прошивки" />
+                                </Grid>
 
-                                <TextBox
-                                    MinHeight="24"
-                                    Margin="0,0,0,10"
-                                    Padding="4"
-                                    IsReadOnly="True"
-                                    Text="{Binding ReworkFirmwareName, UpdateSourceTrigger=PropertyChanged}" />
+                            </Border>
 
-                                <TextBlock Margin="0,0,0,5" Text="Прошивка C0" />
-
-                                <TextBlock
-                                    MinHeight="24"
-                                    Margin="0,0,0,10"
-                                    Padding="4"
-                                    Background="#F2F2F2"
-                                    Text="{Binding C0FirmwareFileName}" />
-
-                                <TextBlock Margin="0,0,0,5" Text="Прошивка G0" />
-
-                                <TextBlock
-                                    MinHeight="24"
-                                    Margin="0,0,0,10"
-                                    Padding="4"
-                                    Background="#F2F2F2"
-                                    Text="{Binding G0FirmwareFileName}" />
-
-                                <TextBlock Margin="0,0,0,5" Text="Кількість" />
-
-                                <TextBlock
-                                    MinHeight="24"
-                                    Padding="4"
-                                    Background="#F2F2F2"
-                                    Text="{Binding ReworkQuantityText}" />
-
-                                <TextBlock Margin="0,16,0,0" Text="{Binding Status, StringFormat=Статус: \{0\}}" />
-                            </StackPanel>
-
-                        </Border>
-
-                    </Grid>
+                        </Grid>
                     </ScrollViewer>
                 </TabItem>
 
@@ -355,11 +406,25 @@
 
                     <Grid>
 
+                        <!--  Title, column headers and rows each have their own row, so they cannot overlap  -->
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="*" />
-
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition />
                         </Grid.RowDefinitions>
+
+                        <!--  Same column layout and cell margins for the header and the rows  -->
+                        <Grid.Resources>
+                            <Style x:Key="LocalDataCell" TargetType="TextBlock">
+                                <Setter Property="Margin" Value="5,1,6,1" />
+                                <Setter Property="VerticalAlignment" Value="Center" />
+                                <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+                            </Style>
+                            <Style x:Key="LocalDataHeaderCell" TargetType="TextBlock" BasedOn="{StaticResource LocalDataCell}">
+                                <Setter Property="FontWeight" Value="Bold" />
+                                <Setter Property="Margin" Value="5,3,6,3" />
+                            </Style>
+                        </Grid.Resources>
 
                         <!--  Заголовок  -->
                         <DockPanel
@@ -381,8 +446,8 @@
                         </DockPanel>
 
                         <Grid
-                            Grid.Row="0"
-                            Margin="0,24,0,0"
+                            Grid.Row="1"
+                            Margin="0,0,0,2"
                             Background="#E5E5E5">
 
                             <Grid.ColumnDefinitions>
@@ -395,33 +460,29 @@
 
                             <TextBlock
                                 Grid.Column="0"
-                                Margin="5,0,0,2"
-                                FontWeight="Bold"
+                                Style="{StaticResource LocalDataHeaderCell}"
                                 Text="{Binding LocalDataHeader1}" />
 
                             <TextBlock
                                 Grid.Column="1"
-                                FontWeight="Bold"
+                                Style="{StaticResource LocalDataHeaderCell}"
                                 Text="{Binding LocalDataHeader2}" />
 
                             <TextBlock
                                 Grid.Column="2"
-                                FontWeight="Bold"
-                                TextTrimming="CharacterEllipsis"
+                                Style="{StaticResource LocalDataHeaderCell}"
                                 Text="{Binding LocalDataHeader3}" />
 
                             <TextBlock
                                 Grid.Column="3"
-                                FontWeight="Bold"
+                                Style="{StaticResource LocalDataHeaderCell}"
                                 Text="{Binding LocalDataHeader4}" />
-
-                            <TextBlock Grid.Column="4" />
 
                         </Grid>
 
                         <!--  Дані  -->
                         <ScrollViewer
-                            Grid.Row="1"
+                            Grid.Row="2"
                             HorizontalScrollBarVisibility="Disabled"
                             VerticalScrollBarVisibility="Auto">
 
@@ -474,22 +535,29 @@
                                                     <ColumnDefinition Width="64" />
                                                 </Grid.ColumnDefinitions>
 
-                                                <TextBlock Grid.Column="0" Text="{Binding Column1}" />
+                                                <TextBlock
+                                                Grid.Column="0"
+                                                Style="{StaticResource LocalDataCell}"
+                                                Text="{Binding Column1}" />
 
+                                                <!--  Range: one serial range per line, wrapped instead of trimmed  -->
                                                 <TextBlock
                                                 Grid.Column="1"
+                                                Style="{StaticResource LocalDataCell}"
                                                 Text="{Binding Column2}"
+                                                TextTrimming="None"
                                                 TextWrapping="Wrap" />
 
                                                 <TextBlock
                                                 Grid.Column="2"
-                                                Text="{Binding Column3}"
-                                                TextTrimming="CharacterEllipsis" />
+                                                Style="{StaticResource LocalDataCell}"
+                                                Text="{Binding Column3}" />
 
                                                 <TextBlock
                                                 Grid.Column="3"
+                                                Style="{StaticResource LocalDataCell}"
                                                 Text="{Binding Column4}"
-                                                TextTrimming="CharacterEllipsis" />
+                                                ToolTip="{Binding Column4}" />
 
                                                 <Button
                                                 Grid.Column="4"
