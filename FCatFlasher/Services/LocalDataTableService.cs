@@ -53,7 +53,7 @@ namespace FCatFlasher.Services
                     Column1 = GetLastOrderDigits(summary.OrderId),
                     Column2 = summary.ProductName,
                     Column3 = summary.Quantity.ToString(CultureInfo.InvariantCulture),
-                    Column4 = summary.DateRangeText,
+                    Column4 = summary.CompletionTimeText,
                     KeyOrderId = summary.OrderId,
                     KeyFirmwareName = summary.ProductName,
                     CanDelete = true
@@ -64,7 +64,7 @@ namespace FCatFlasher.Services
                 "Зам.",
                 "Продукт",
                 "К-сть",
-                "Дати",
+                "Час завершення",
                 string.Empty,
                 rows.Count > 0 ? string.Empty : "Немає локальних даних перепрошивки.",
                 rows);

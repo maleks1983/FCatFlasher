@@ -3,6 +3,7 @@ using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json.Serialization;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -270,6 +271,7 @@ namespace FCatFlasher.Services
                     return new ReworkOrderInfo
                     {
                         TaskId = task.Id,
+                        BoxId = task.BoxId,
                         OrderId = task.OrderRequestId?.ToString() ?? string.Empty,
                         TrackingNumber = task.TrackingNumberIn?.ToString() ?? string.Empty,
                         Quantity = task.Quantity ?? 0,
@@ -515,6 +517,7 @@ namespace FCatFlasher.Services
 
         private sealed record DatePlanResponse(
             long Id,
+            [property: JsonPropertyName("box_id")] long? BoxId,
             long? ProductId,
             long? OrderRequestId,
             long? TrackingNumberIn,
@@ -558,6 +561,7 @@ namespace FCatFlasher.Services
     internal class ReworkOrderInfo
     {
         public long TaskId { get; set; }
+        public long? BoxId { get; set; }
         public string OrderId { get; set; } = string.Empty;
         public string TrackingNumber { get; set; } = string.Empty;
         public int Quantity { get; set; }

@@ -29,5 +29,9 @@ namespace FCatFlasher.Models
                 return first == last ? first : $"{first} - {last}";
             }
         }
+
+        public string CompletionTimeText => LastCreatedAt == default
+            ? string.Empty
+            : LastCreatedAt.ToString("HH:mm", CultureInfo.InvariantCulture);
     }
 }

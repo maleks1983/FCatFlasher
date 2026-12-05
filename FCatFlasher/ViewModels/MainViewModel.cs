@@ -1060,7 +1060,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             _diagnosticsParser.BoardType = _boardType.DisplayName();
             _testFirmwareService.BoardType = _boardType;
 
-            ReworkTaskId = window.TaskId;
+            ReworkTaskId = window.BoxId ?? window.TaskId;
             ReworkOrderId = window.OrderId;
             ReworkProductName = window.ProductName;
             ReworkQuantity = window.Quantity;
