@@ -2897,8 +2897,16 @@ MainViewModelHelpers.ShowTestErrorDialog,
             if (window.ShowDialog() != true)
                 return;
 
-            List<BoxReport> localReports = _localDatabaseService.LoadPendingBoxReports().ToList();
-            BoxReport? source = localReports.FirstOrDefault(report => BoxReportEditor.Contains(report, window.OldSerial));
+            // The board may be in the current, not yet completed box (a defect found before the
+            // box was closed), then in a completed local box, then in a box on the server.
+            BoxReport? source = _boxTracking.GetCurrentBoxReport(BoxQuantity, FirmwareName);
+            if (source != null && !BoxReportEditor.Contains(source, window.OldSerial))
+                source = null;
+            if (source == null)
+            {
+                List<BoxReport> localReports = _localDatabaseService.LoadPendingBoxReports().ToList();
+                source = localReports.FirstOrDefault(report => BoxReportEditor.Contains(report, window.OldSerial));
+            }
             if (source == null)
             {
                 source = _apiService.LoadBoxReports()
@@ -2907,7 +2915,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
             if (source == null)
             {
-                MessageBox.Show($"Плату {window.OldSerial} не знайдено в завершених коробках.",
+                MessageBox.Show($"Плату {window.OldSerial} не знайдено ні в поточній, ні в завершених коробках.",
                     "Заміна плати", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
