@@ -167,14 +167,19 @@ internal static class Program
     {
         string c0 = Path.Combine(TestRoot, "firmware-C0.hex");
         string g0 = Path.Combine(TestRoot, "firmware.hex");
+        string fcat2 = Path.Combine(TestRoot, "fcat2_ac1-dr1-es1-it12-pb3s-st2m-si30m-ad0s-pa0s.hex");
         File.WriteAllText(c0, "test");
         File.WriteAllText(g0, "test");
+        File.WriteAllText(fcat2, "test");
         Check(FirmwareCompatibility.Validate("C0", c0) == "", "C0 file rejected");
+        Check(FirmwareCompatibility.Validate("C0", fcat2) == "", "FCAT2 production file rejected as C0 firmware");
         Check(FirmwareCompatibility.Validate("G0", g0) == "", "Legacy G0 file rejected");
         Check(FirmwareCompatibility.Validate("G0", c0).Contains("ERROR"), "C0 file accepted for G0");
         Check(FirmwareCompatibility.Validate("C0", g0).Contains("ERROR"), "G0 file accepted for C0");
         Check(FirmwareCompatibility.Validate("UNKNOWN", g0).Contains("ERROR"), "Unknown MCU accepted");
         Check(FirmwareCompatibility.Validate("G0", g0 + ".missing").Contains("ERROR"), "Missing file accepted");
+        Check(FirmwareCompatibility.ValidateBoard("FCAT2", fcat2) == "", "FCAT2 firmware filename rejected");
+        Check(FirmwareCompatibility.ValidateBoard("FCAT2", Path.Combine(TestRoot, "fcat20_test.hex")).Contains("ERROR"), "Invalid FCAT2 prefix accepted");
         return Task.CompletedTask;
     }
 

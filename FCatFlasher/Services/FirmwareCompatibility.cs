@@ -12,9 +12,14 @@ internal static class FirmwareCompatibility
         if (!File.Exists(firmwarePath))
             return $"ERROR: Firmware not found: {firmwarePath}\n";
 
-        bool markedC0 = Path.GetFileName(firmwarePath).Contains("c0", StringComparison.OrdinalIgnoreCase);
+        string fileName = Path.GetFileName(firmwarePath);
+        bool markedC0 = fileName.Contains("c0", StringComparison.OrdinalIgnoreCase);
+        bool markedFcat2 = fileName.StartsWith("fcat2_", StringComparison.OrdinalIgnoreCase);
         if (deviceType == "C0" && !markedC0)
-            return $"ERROR: C0 firmware filename must contain c0: {firmwarePath}\n";
+        {
+            if (!markedFcat2)
+                return $"ERROR: C0 firmware filename must contain c0 or start with fcat2_: {firmwarePath}\n";
+        }
         if (deviceType == "G0" && markedC0)
             return $"ERROR: C0 firmware cannot be written to G0: {firmwarePath}\n";
         return string.Empty;
@@ -26,9 +31,11 @@ internal static class FirmwareCompatibility
             return $"ERROR: Firmware not found: {firmwarePath}\n";
         if (!boardType.Equals("FCAT2", StringComparison.OrdinalIgnoreCase))
             return string.Empty;
-        string prefix = boardType.Equals("FCAT2", StringComparison.OrdinalIgnoreCase) ? "fcat2" : "fcat";
-        if (!Path.GetFileName(firmwarePath).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            return $"ERROR: {boardType} firmware filename must start with {prefix}: {firmwarePath}\n";
+        string fileName = Path.GetFileName(firmwarePath);
+        const string prefix = "fcat2_";
+        if (!fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+            !fileName.EndsWith(".hex", StringComparison.OrdinalIgnoreCase))
+            return $"ERROR: {boardType} firmware filename must start with {prefix} and end with .hex: {firmwarePath}\n";
         return string.Empty;
     }
 }
