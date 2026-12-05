@@ -13,6 +13,7 @@ namespace FCatFlasher.Services
         private const uint FlashBaseAddress = 0x08000000;
         private const string RdpUnlockCommand = "-ob rdp=0xaa";
         private const string RdpProtectCommand = "-ob rdp=0xbb";
+        private const byte RdpLevel0 = 0xAA;
         private const byte RdpLevel1 = 0xBB;
         // STM32G0/C0 FLASH registers for the direct option-byte write (RM0444 / RM0490),
         // the same "fast RDP" as in PCBTester.
@@ -125,8 +126,9 @@ namespace FCatFlasher.Services
                 "UNLOCK RDP",
                 api =>
                 {
-                    int result = api.SendOptionBytesCommand(RdpUnlockCommand);
-                    return FormatApiResult("RDP 0xAA", result);
+                    var output = new StringBuilder();
+                    UnlockRdpInSession(api, output, FastRdp);
+                    return output.ToString();
                 });
 
             return apiResult;
@@ -157,8 +159,7 @@ namespace FCatFlasher.Services
 
                     output.AppendLine("=== UNLOCK RDP 0xAA ===");
 
-                    int rdpResult = api.SendOptionBytesCommand(RdpUnlockCommand);
-                    output.Append(FormatApiResult("RDP 0xAA", rdpResult));
+                    UnlockRdpInSession(api, output, FastRdp);
 
                     return output.ToString();
                 });
@@ -396,6 +397,41 @@ namespace FCatFlasher.Services
             api.WriteUInt32(FlashCrAddress, FlashCrOblLaunch);
             detail = string.Empty;
             return 0;
+        }
+
+        /// <summary>
+        /// RDP 0xBB -> 0xAA; the MCU then erases its flash and resets. With fast RDP the option
+        /// byte is written straight to FLASH_OPTR (tens of ms instead of ~2 s through the API
+        /// command); if that could not start, the API command is used. Returns 0 on success.
+        /// </summary>
+        private static int UnlockRdpInSession(Stm32CubeProgrammerApi api, StringBuilder output, bool fastRdp)
+        {
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            if (fastRdp)
+            {
+                int fastResult = FastSetRdp(api, RdpLevel0, out string detail);
+                if (fastResult == 0)
+                {
+                    output.AppendLine($"RDP 0xAA (швидко): OK ({timer.ElapsedMilliseconds} ms)");
+                    return 0;
+                }
+
+                if (fastResult > 0)
+                {
+                    // Programming had started: do not repeat blindly, report it.
+                    output.AppendLine($"ERROR: RDP 0xAA (швидко): {detail}");
+                    return fastResult;
+                }
+
+                output.AppendLine($"WARNING: швидке RDP 0xAA не запущено ({detail}); через API.");
+                timer.Restart();
+            }
+
+            int result = api.SendOptionBytesCommand(RdpUnlockCommand);
+            output.AppendLine(result == 0
+                ? $"RDP 0xAA: OK ({timer.ElapsedMilliseconds} ms)"
+                : FormatApiResult("RDP 0xAA", result));
+            return result;
         }
 
         private static bool WaitFlashIdle(Stm32CubeProgrammerApi api, out uint sr)
