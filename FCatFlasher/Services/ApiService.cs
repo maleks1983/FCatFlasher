@@ -390,6 +390,23 @@ namespace FCatFlasher.Services
             return localPath;
         }
 
+/// <summary>
+/// Бібліотека прошивок на сервері з контрольними сумами файлів. null, якщо сервер недоступний
+/// або відмовив (тоді перевірка йде за збереженою копією).
+/// </summary>
+        public IReadOnlyList<FirmwareLibraryEntry>? LoadFirmwareLibrary()
+        {
+            List<FirmwareMetadataResponse>? firmwares =
+                Get<List<FirmwareMetadataResponse>>("api/firmware");
+            return firmwares?
+                .Select(firmware => new FirmwareLibraryEntry(
+                    firmware.Id,
+                    firmware.Name?.Trim() ?? string.Empty,
+                    firmware.FileName?.Trim() ?? string.Empty,
+                    firmware.DataChecksumSha256?.Trim().ToLowerInvariant() ?? string.Empty))
+                .ToList();
+        }
+
         private string LoadFirmwareChecksum(long firmwareId)
         {
             List<FirmwareMetadataResponse>? firmwares =
@@ -459,6 +476,13 @@ namespace FCatFlasher.Services
             string details = string.IsNullOrWhiteSpace(responseBody)
                 ? "відповідь без тексту"
                 : responseBody.Trim();
+
+            string? rejection = ServerRejection.Describe(response.StatusCode, responseBody);
+            if (rejection != null)
+                throw new HttpRequestException(
+                    $"{char.ToUpperInvariant(rejection[0])}{rejection[1..]} ({method} {url}. {details})",
+                    inner: null,
+                    response.StatusCode);
 
             throw new HttpRequestException(
                 $"{method} {url}: HTTP {(int)response.StatusCode} ({response.ReasonPhrase}). {details}",
@@ -591,6 +615,8 @@ namespace FCatFlasher.Services
 
         private sealed record FirmwareMetadataResponse(
             long Id,
+            string? Name,
+            string? FileName,
             string? DataChecksumSha256);
 
         private sealed record ReworkRegistrationResponse(

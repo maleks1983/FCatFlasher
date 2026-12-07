@@ -55,6 +55,8 @@ internal static class Program
                 await Test("rework success records both rows and starts next board", () => TestSuccessfulFlash(true));
                 await Test("firmware mismatch shows a dialog and resumes after OK", TestWrongFirmware);
                 await Test("registration failure stops without counting a board", TestRegistrationFailure);
+                await Test("firmware is checked against the server library before flashing", TestFirmwareLibraryGuard);
+                await Test("server 422 keeps a registration queued, 400 takes it out", TestServerRejections);
                 Console.WriteLine($"PASS: {_passed} regression checks");
             }
             catch (Exception ex)
@@ -756,6 +758,74 @@ internal static class Program
         await vm.StopAll();
         await run;
         await vm.ShutdownAsync();
+    }
+
+    private static Task TestFirmwareLibraryGuard()
+    {
+        string directory = Path.Combine(TestRoot, Guid.NewGuid().ToString());
+        Directory.CreateDirectory(directory);
+        string known = Path.Combine(directory, "known.hex");
+        string unknown = Path.Combine(directory, "unknown.hex");
+        File.WriteAllText(known, "library firmware");
+        File.WriteAllText(unknown, "local build");
+        string cache = Path.Combine(directory, "cache", "firmware-library.json");
+        string knownChecksum = FirmwareLibraryGuard.ComputeChecksum(known);
+
+        IReadOnlyList<FirmwareLibraryEntry>? library =
+            [new FirmwareLibraryEntry(7, "Production 1.2", "known.hex", knownChecksum.ToUpperInvariant())];
+        var guard = new FirmwareLibraryGuard(() => library, cache);
+
+        FirmwareCheckResult ok = guard.Check(known, online: true);
+        Check(ok.Allowed && ok.Match?.Id == 7 && ok.Checksum == knownChecksum, "Library firmware was rejected: " + ok.Message);
+        FirmwareCheckResult rejected = guard.Check(unknown, online: true);
+        Check(!rejected.Allowed && rejected.Message.Contains("немає в бібліотеці"), "Unknown firmware was allowed");
+        Check(!guard.Check(Path.Combine(directory, "missing.hex"), online: true).Allowed, "Missing file was allowed");
+
+        // No connection: the last library copy is used.
+        library = null;
+        Check(guard.Check(known, online: true).Allowed && !guard.Check(unknown, online: false).Allowed,
+            "Saved library copy was not used without a connection");
+        Check(new FirmwareLibraryGuard(() => throw new HttpRequestException("down"), cache).Check(known, true).Allowed,
+            "Network error did not fall back to the saved copy");
+
+        // No connection and no copy: nothing can be flashed.
+        var empty = new FirmwareLibraryGuard(() => null, Path.Combine(directory, "none.json"));
+        FirmwareCheckResult unverified = empty.Check(known, online: false);
+        Check(!unverified.Allowed && unverified.Message.Contains("Не вдалося перевірити"),
+            "Firmware was allowed without any library");
+        return Task.CompletedTask;
+    }
+
+    private static async Task TestServerRejections()
+    {
+        var (db, path) = Database();
+        db.AddPendingDeviceRegistration("1", "", "D1234567", "ABC", "STM32G0", "fw", "PRODUCTION");
+        db.AddPendingDeviceRegistration("1", "", "D7654321", "DEF", "STM32G0", "fw", "PRODUCTION");
+        var api = new ApiService("http://test.invalid/", new StatusHandler(request =>
+            request.Content!.ReadAsStringAsync().Result.Contains("D1234567")
+                ? HttpStatusCode.UnprocessableEntity
+                : HttpStatusCode.BadRequest));
+        string message = "";
+        try { await Task.Run(() => db.SyncPending(api)); }
+        catch (InvalidOperationException ex) { message = ex.Message; }
+
+        Check(message.Contains("прошивки немає в бібліотеці") && message.Contains("залишено в черзі") &&
+              message.Contains("некоректний") && message.Contains("прибрано з черги"),
+            "Rejections were not explained: " + message);
+        Check(Sql(path, "SELECT is_synced FROM pending_device_registrations WHERE serial_number = 'D1234567'") == 0,
+            "A 422 registration left the queue");
+        Check(Sql(path, "SELECT is_synced FROM pending_device_registrations WHERE serial_number = 'D7654321'") == 2 &&
+              Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE sync_error LIKE '%HTTP 400%'") == 1,
+            "A 400 registration stayed in the queue");
+    }
+
+    private sealed class StatusHandler(Func<HttpRequestMessage, HttpStatusCode> status) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(status(request))
+            {
+                Content = new StringContent("{\"status\":422,\"message\":\"Firmware is not in the library\"}")
+            });
     }
 
     private static FieldInfo Field(object target, string name) => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!;

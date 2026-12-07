@@ -43,6 +43,9 @@ namespace FCatFlasher.ViewModels
         private readonly StandController _stand;
         private readonly SettingsService _settingsService = new();
         private readonly ApiService _apiService;
+        private readonly FirmwareLibraryGuard _firmwareLibraryGuard;
+        // Повний шлях -> SHA-256 прошивок, перевірених за бібліотекою на старті поточного запуску.
+        private readonly Dictionary<string, string> _verifiedFirmware = new(StringComparer.OrdinalIgnoreCase);
         private readonly LocalDatabaseService _localDatabaseService;
         private readonly CurrentUser _currentUser;
         private readonly DiagnosticsParser _diagnosticsParser = new();
@@ -572,6 +575,8 @@ namespace FCatFlasher.ViewModels
             _localDatabaseService = localDatabaseService;
             _currentUser = currentUser;
             _testFirmwareService = new TestFirmwareService(_firmwareService);
+            _firmwareLibraryGuard = new FirmwareLibraryGuard(
+                () => _apiService.LoadFirmwareLibrary(), FirmwareLibraryGuard.DefaultCachePath);
             _stand = new StandController(_serial);
             _localDataTables = new LocalDataTableService(_localDatabaseService, _boxTracking);
             _productionFlashWorkflow = new ProductionFlashWorkflow(
@@ -651,6 +656,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
                     if (!RequestProductionStartData())
                         return;
 
+                    if (!await VerifyFirmwareInLibrary("Виробнича прошивка", FirmwarePath))
+                        return;
+
                     if (!EnsureConnected())
                         return;
 
@@ -670,6 +678,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
             SingleFlashCommand = new RelayCommand(
                 async () =>
                 {
+                    if (!await VerifyFirmwareInLibrary("Виробнича прошивка", FirmwarePath))
+                        return;
+
                     if (!EnsureConnected())
                         return;
 
@@ -701,6 +712,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
                     if (!await RequestOrderId())
                         return;
 
+                    if (!await VerifyFirmwareInLibrary("Перепрошивка", C0FirmwarePath, G0FirmwarePath))
+                        return;
+
                     if (!EnsureConnected())
                         return;
 
@@ -717,6 +731,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
             ReflashTestFirmwareCommand = new RelayCommand(
                 async () =>
                 {
+                    if (!await VerifyFirmwareInLibrary("Перепрошивка", C0FirmwarePath, G0FirmwarePath))
+                        return;
+
                     if (!EnsureConnected())
                         return;
 
@@ -887,6 +904,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
             {
                 LoadLocalDataForCurrentTab();
                 Log += "SYNC ERROR: " + ex.Message + "\n";
+                if (ex.Message.Contains("HTTP 422") || ex.Message.Contains("HTTP 400"))
+                    MessageBox.Show(ex.Message, "Сервер не прийняв частину записів",
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
             }
             finally
             {
@@ -1376,6 +1396,11 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 Status = "Stopped";
                 Log += "=== ЗУПИНЕНО ===\n";
             }
+            catch (FirmwareNotVerifiedException ex)
+            {
+                Status = "Firmware error";
+                Log += "FIRMWARE CHECK ERROR: " + ex.Message + "\n";
+            }
             catch (RegistrationException ex)
             {
                 Status = "Registration error";
@@ -1528,7 +1553,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             {
                 throw;
             }
-            catch (Exception ex) when (ex is not RegistrationException)
+            catch (Exception ex) when (ex is not RegistrationException and not FirmwareNotVerifiedException)
             {
                 Status = "Error";
                 Log += "ERROR: " + ex.Message + "\n";
@@ -1606,7 +1631,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             {
                 throw;
             }
-            catch (Exception ex) when (ex is not RegistrationException)
+            catch (Exception ex) when (ex is not RegistrationException and not FirmwareNotVerifiedException)
             {
                 Status = "Error";
                 Log += "ERROR: " + ex.Message + "\n";
@@ -2178,6 +2203,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 ProgressValue = 90;
                 Log += "Прошивка...\n";
 
+                EnsureFirmwareUnchanged(ProductionFirmwarePath);
+
                 string boardValidation = FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), ProductionFirmwarePath);
                 if (!string.IsNullOrEmpty(boardValidation))
                 {
@@ -2225,7 +2252,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             {
                 throw;
             }
-            catch (Exception ex) when (ex is not RegistrationException)
+            catch (Exception ex) when (ex is not RegistrationException and not FirmwareNotVerifiedException)
             {
                 Status = "Flash Error";
                 ProgressValue = 100;
@@ -2270,6 +2297,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 Log += "Прошивка...\n";
                 ClearSerialInputAfterFlashStart();
 
+                EnsureFirmwareUnchanged(firmwareToFlash);
+
                 string validationError = FirmwareCompatibility.Validate(_currentDeviceType, firmwareToFlash);
                 if (string.IsNullOrEmpty(validationError))
                     validationError = FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), firmwareToFlash);
@@ -2300,7 +2329,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             {
                 throw;
             }
-            catch (Exception ex) when (ex is not RegistrationException)
+            catch (Exception ex) when (ex is not RegistrationException and not FirmwareNotVerifiedException)
             {
                 Status = "Flash Error";
                 ProgressValue = 100;
@@ -2815,6 +2844,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
             if (window.ShowDialog() != true || window.SelectedBox == null)
                 return;
 
+            if (!await VerifyFirmwareInLibrary("Додати плату в коробку", window.FirmwarePath))
+                return;
+
             if (!EnsureConnected())
                 return;
 
@@ -2944,6 +2976,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 return;
             }
 
+            if (!await VerifyFirmwareInLibrary("Заміна плати", FirmwarePath))
+                return;
+
             if (!EnsureConnected())
                 return;
 
@@ -3027,6 +3062,59 @@ MainViewModelHelpers.ShowTestErrorDialog,
         }
 
         private sealed record PendingReplacement(string OldSerial, string NewSerial);
+
+        /// <summary>
+        /// Перед запуском звіряє SHA-256 файлів прошивки з бібліотекою на сервері (без зв'язку —
+        /// зі збереженою копією). Невідомою прошивкою не шиємо: сервер не прийме реєстрацію (422).
+        /// </summary>
+        private async Task<bool> VerifyFirmwareInLibrary(string title, params string[] firmwarePaths)
+        {
+            _verifiedFirmware.Clear();
+            bool online = !_currentUser.IsOffline;
+            foreach (string path in firmwarePaths
+                .Where(path => !string.IsNullOrWhiteSpace(path))
+                .Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                FirmwareCheckResult result = await Task.Run(() => _firmwareLibraryGuard.Check(path, online));
+                if (_isClosed)
+                    return false;
+                Log += (result.Allowed ? "FIRMWARE CHECK: " : "FIRMWARE CHECK ERROR: ") + result.Message + "\n";
+                if (!result.Allowed)
+                {
+                    _verifiedFirmware.Clear();
+                    Status = "Firmware not in library";
+                    MessageBox.Show(result.Message, title, MessageBoxButton.OK, MessageBoxImage.Error);
+                    return false;
+                }
+
+                _verifiedFirmware[System.IO.Path.GetFullPath(path)] = result.Checksum;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Перед кожною платою: файл прошивки той самий, що перевірили за бібліотекою на старті.
+        /// Без перевірки на старті (службові виклики циклу) нічого не робить.
+        /// </summary>
+        private void EnsureFirmwareUnchanged(string firmwarePath)
+        {
+            if (_verifiedFirmware.Count == 0 || string.IsNullOrWhiteSpace(firmwarePath))
+                return;
+
+            string fileName = System.IO.Path.GetFileName(firmwarePath);
+            if (!_verifiedFirmware.TryGetValue(System.IO.Path.GetFullPath(firmwarePath), out string? expected))
+                throw new FirmwareNotVerifiedException(
+                    $"Прошивку «{fileName}» не перевірено за бібліотекою. Цикл зупинено; запустіть його знову.");
+
+            string actual = System.IO.File.Exists(firmwarePath)
+                ? FirmwareLibraryGuard.ComputeChecksum(firmwarePath)
+                : string.Empty;
+            if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+                throw new FirmwareNotVerifiedException(
+                    $"Файл прошивки «{fileName}» змінився після перевірки за бібліотекою. " +
+                    "Цикл зупинено; запустіть його знову, щоб перевірити прошивку.");
+        }
 
         /// <summary>
         /// Реєструє плату через API або локально, якщо API недоступний.
