@@ -83,6 +83,36 @@ namespace FCatFlasher.Services
         }
 
 /// <summary>
+/// "Заміна плати": сервер записує нову плату (серійник, MCU, прошивку) замість старої
+/// і сам оновлює коробку, в якій була стара плата. Повтор того самого запиту нічого не змінює.
+/// </summary>
+        public void ReplaceDeviceRegistration(
+            string oldSerialNumber,
+            string userId,
+            string serialNumber,
+            string mcuId,
+            string mcuName,
+            string firmwareName,
+            string firmwarePath,
+            string firmwareChecksumSha256,
+            string registrationType)
+        {
+            Put(
+                $"api/device-registrations/{Uri.EscapeDataString(oldSerialNumber)}",
+                new DeviceRegistrationRequest(
+                    userId,
+                    PhoneOf(userId),
+                    serialNumber,
+                    mcuId,
+                    mcuName,
+                    firmwareName,
+                    firmwarePath,
+                    firmwareChecksumSha256,
+                    registrationType,
+                    Environment.MachineName));
+        }
+
+/// <summary>
 /// Надсилає звіт заповненої виробничої коробки.
 /// </summary>
         public void AddBoxReport(string userId, BoxReport report)
@@ -400,6 +430,24 @@ namespace FCatFlasher.Services
                 .GetAwaiter()
                 .GetResult();
 
+            EnsureSuccess("POST", url, response);
+        }
+
+/// <summary>
+/// Виконує PUT і кидає виняток, якщо сервер повернув помилку.
+/// </summary>
+        private void Put<TRequest>(string url, TRequest request)
+        {
+            using HttpResponseMessage response = _httpClient
+                .PutAsJsonAsync(url, request, JsonOptions)
+                .GetAwaiter()
+                .GetResult();
+
+            EnsureSuccess("PUT", url, response);
+        }
+
+        private static void EnsureSuccess(string method, string url, HttpResponseMessage response)
+        {
             if (response.IsSuccessStatusCode)
                 return;
 
@@ -413,7 +461,7 @@ namespace FCatFlasher.Services
                 : responseBody.Trim();
 
             throw new HttpRequestException(
-                $"POST {url}: HTTP {(int)response.StatusCode} ({response.ReasonPhrase}). {details}",
+                $"{method} {url}: HTTP {(int)response.StatusCode} ({response.ReasonPhrase}). {details}",
                 inner: null,
                 response.StatusCode);
         }

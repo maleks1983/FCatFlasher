@@ -196,6 +196,8 @@ namespace FCatFlasher.Services
             EnsureColumn(connection, "pending_device_registrations", "operation", "TEXT NOT NULL DEFAULT 'ADD'");
             EnsureColumn(connection, "pending_device_registrations", "box_number", "INTEGER NOT NULL DEFAULT 0");
             EnsureColumn(connection, "pending_device_registrations", "box_serial", "TEXT NOT NULL DEFAULT ''");
+            // REPLACE: плата serial_number замінила плату old_serial_number.
+            EnsureColumn(connection, "pending_device_registrations", "old_serial_number", "TEXT NOT NULL DEFAULT ''");
             EnsureUniquePendingReworkSerials(connection);
         }
 
@@ -481,32 +483,179 @@ namespace FCatFlasher.Services
                     insert.ExecuteNonQuery();
                 }
 
-                using (var update = connection.CreateCommand())
-                {
-                    update.Transaction = transaction;
-                    // is_synced не змінюється: відправлену коробку оновлює сервер (BOX_ADD),
-                    // невідправлена піде на сервер уже з цією платою.
-                    update.CommandText =
-                        """
-                        UPDATE pending_box_reports
-                        SET quantity = $quantity,
-                            serial_numbers = $serialNumbers,
-                            first_serial = $firstSerial,
-                            last_serial = $lastSerial,
-                            revision = revision + 1
-                        WHERE id = $id;
-                        """;
-                    update.Parameters.AddWithValue("$quantity", updatedBox.Quantity);
-                    update.Parameters.AddWithValue("$serialNumbers", updatedBox.SerialNumbersText);
-                    update.Parameters.AddWithValue("$firstSerial", updatedBox.FirstSerial);
-                    update.Parameters.AddWithValue("$lastSerial", updatedBox.LastSerial);
-                    update.Parameters.AddWithValue("$id", updatedBox.LocalId);
-                    update.ExecuteNonQuery();
-                }
-
+                UpdateBoxContents(connection, transaction, updatedBox);
                 transaction.Commit();
                 return synced;
             }
+        }
+
+/// <summary>
+/// Новий склад завершеної коробки. is_synced не змінюється: відправлену коробку оновлює сам сервер
+/// (BOX_ADD, REPLACE), невідправлена піде на сервер уже з новим складом.
+/// </summary>
+        private static void UpdateBoxContents(SqliteConnection connection, SqliteTransaction transaction,
+            BoxReport box)
+        {
+            using var update = connection.CreateCommand();
+            update.Transaction = transaction;
+            update.CommandText =
+                """
+                UPDATE pending_box_reports
+                SET quantity = $quantity,
+                    serial_numbers = $serialNumbers,
+                    first_serial = $firstSerial,
+                    last_serial = $lastSerial,
+                    revision = revision + 1
+                WHERE id = $id;
+                """;
+            update.Parameters.AddWithValue("$quantity", box.Quantity);
+            update.Parameters.AddWithValue("$serialNumbers", box.SerialNumbersText);
+            update.Parameters.AddWithValue("$firstSerial", box.FirstSerial);
+            update.Parameters.AddWithValue("$lastSerial", box.LastSerial);
+            update.Parameters.AddWithValue("$id", box.LocalId);
+            update.ExecuteNonQuery();
+        }
+
+/// <summary>
+/// Виробнича плата за серійним номером або MCU ID (найновіший запис на цьому ПК).
+/// Плати, які вже замінено, не повертаються. Null, якщо на цьому ПК такої плати немає.
+/// </summary>
+        public ProductionBoard? FindProductionBoard(string serialOrMcuId)
+        {
+            string value = serialOrMcuId.Trim();
+            if (value.Length == 0)
+                return null;
+
+            using var connection = OpenConnection();
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                SELECT d.serial_number, d.mcu_id, d.firmware_name, d.created_at_ticks
+                FROM pending_device_registrations d
+                WHERE d.registration_type = 'PRODUCTION'
+                  AND (d.serial_number = $value COLLATE NOCASE OR d.mcu_id = $value COLLATE NOCASE)
+                  AND NOT EXISTS (
+                      SELECT 1 FROM pending_device_registrations r
+                      WHERE r.operation = 'REPLACE' AND r.id > d.id
+                        AND r.old_serial_number = d.serial_number COLLATE NOCASE)
+                ORDER BY d.id DESC
+                LIMIT 1;
+                """;
+            command.Parameters.AddWithValue("$value", value);
+            using SqliteDataReader reader = command.ExecuteReader();
+            return reader.Read()
+                ? new ProductionBoard(reader.GetString(0), reader.GetString(1), reader.GetString(2),
+                    new DateTime(reader.GetInt64(3)))
+                : null;
+        }
+
+/// <summary>
+/// Номер коробки на цьому ПК, в якій лежить плата: незавершена або найновіша завершена.
+/// </summary>
+        public int? FindBoxNumberOfSerial(string serialNumber)
+        {
+            using var connection = OpenConnection();
+            foreach ((_, ProductionBoxState state) in LoadProductionBoxes(connection, null))
+            {
+                if (state.SerialNumbers.Contains(serialNumber, StringComparer.OrdinalIgnoreCase))
+                    return state.BoxNumber;
+            }
+
+            return LoadPendingBoxReports()
+                .FirstOrDefault(report => BoxReportEditor.Contains(report, serialNumber))?.BoxNumber;
+        }
+
+/// <summary>
+/// "Заміна плати", одна транзакція: запис REPLACE у чергу (на сервер іде PUT за старим серійником)
+/// і новий серійник на місці старого в коробці: незавершеній (будь-якого оператора цього ПК)
+/// або завершеній. Повертає змінену коробку; null, якщо склад коробок не змінився.
+/// </summary>
+        public ReplacedBox? ReplaceBoard(string userId, string oldSerial, string newSerial,
+            string mcuId, string mcuName, string firmwareName, string firmwarePath)
+        {
+            string checksum = CalculateFirmwareChecksum(firmwarePath);
+            lock (_syncLock)
+            {
+                using var connection = OpenConnection();
+                using var transaction = connection.BeginTransaction();
+                using (var insert = connection.CreateCommand())
+                {
+                    insert.Transaction = transaction;
+                    insert.CommandText =
+                        """
+                        INSERT INTO pending_device_registrations
+                            (user_id, order_id, serial_number, mcu_id, mcu_name, firmware_name, firmware_path,
+                             firmware_checksum_sha256, registration_type, created_at_ticks,
+                             operation, old_serial_number)
+                        VALUES
+                            ($userId, '', $serialNumber, $mcuId, $mcuName, $firmwareName, $firmwarePath,
+                             $checksum, 'PRODUCTION', $createdAtTicks, 'REPLACE', $oldSerial);
+                        """;
+                    insert.Parameters.AddWithValue("$userId", userId);
+                    insert.Parameters.AddWithValue("$serialNumber", newSerial);
+                    insert.Parameters.AddWithValue("$mcuId", NormalizeMcuName(mcuId));
+                    insert.Parameters.AddWithValue("$mcuName", NormalizeMcuName(mcuName));
+                    insert.Parameters.AddWithValue("$firmwareName", firmwareName);
+                    insert.Parameters.AddWithValue("$firmwarePath", GetFileNameFromPath(firmwarePath));
+                    insert.Parameters.AddWithValue("$checksum", checksum);
+                    insert.Parameters.AddWithValue("$createdAtTicks", DateTime.Now.Ticks);
+                    insert.Parameters.AddWithValue("$oldSerial", oldSerial);
+                    insert.ExecuteNonQuery();
+                }
+
+                ReplacedBox? box = string.Equals(oldSerial, newSerial, StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : ReplaceSerialInBox(connection, transaction, oldSerial, newSerial);
+                transaction.Commit();
+                return box;
+            }
+        }
+
+        private ReplacedBox? ReplaceSerialInBox(SqliteConnection connection, SqliteTransaction transaction,
+            string oldSerial, string newSerial)
+        {
+            foreach ((string boxUserId, ProductionBoxState state) in LoadProductionBoxes(connection, transaction))
+            {
+                if (!state.SerialNumbers.Contains(oldSerial, StringComparer.OrdinalIgnoreCase))
+                    continue;
+
+                state.SerialNumbers = state.SerialNumbers
+                    .Select(serial => string.Equals(serial, oldSerial, StringComparison.OrdinalIgnoreCase)
+                        ? newSerial
+                        : serial)
+                    .ToList();
+                SaveProductionBox(connection, transaction, boxUserId, state);
+                return new ReplacedBox(state.BoxNumber, boxUserId, IsSynced: false, string.Empty);
+            }
+
+            BoxReport? report = LoadPendingBoxReports()
+                .FirstOrDefault(item => BoxReportEditor.Contains(item, oldSerial));
+            if (report == null)
+                return null;
+
+            if (!BoxReportEditor.TryReplace(report, oldSerial, newSerial, out BoxReport updated, out string error))
+                throw new InvalidOperationException(error);
+
+            UpdateBoxContents(connection, transaction, updated);
+            return new ReplacedBox(report.BoxNumber, null, report.IsSynced, updated.SerialNumbersText);
+        }
+
+        private static List<(string UserId, ProductionBoxState State)> LoadProductionBoxes(
+            SqliteConnection connection, SqliteTransaction? transaction)
+        {
+            var boxes = new List<(string, ProductionBoxState)>();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText = "SELECT user_id, state_json FROM production_box_state;";
+            using SqliteDataReader reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                ProductionBoxState? state =
+                    System.Text.Json.JsonSerializer.Deserialize<ProductionBoxState>(reader.GetString(1));
+                if (state != null)
+                    boxes.Add((reader.GetString(0), state));
+            }
+            return boxes;
         }
 
 /// <summary>
@@ -534,6 +683,7 @@ namespace FCatFlasher.Services
                 FROM pending_device_registrations
                 WHERE serial_number = $serial COLLATE NOCASE
                   AND registration_type = 'PRODUCTION'
+                  AND operation <> 'REPLACE'
                   AND firmware_path <> ''
                 ORDER BY id DESC
                 LIMIT 1;
@@ -787,6 +937,7 @@ namespace FCatFlasher.Services
                     MAX(created_at_ticks)
                 FROM pending_device_registrations
                 WHERE registration_type = 'PRODUCTION'
+                  AND operation <> 'REPLACE'
                   AND created_at_ticks >= $fromTicks
                   AND created_at_ticks < $toTicks
                 GROUP BY firmware_name
@@ -1037,6 +1188,7 @@ namespace FCatFlasher.Services
                 SELECT COUNT(*)
                 FROM pending_device_registrations
                 WHERE created_at_ticks >= $fromTicks
+                  AND operation <> 'REPLACE'
                   AND registration_type = $registrationType;
                 """;
 
@@ -1095,7 +1247,7 @@ namespace FCatFlasher.Services
             var pending = new List<(int Id, string UserId, string SerialNumber, string McuId,
                 string McuName, string FirmwareName, string FirmwarePath,
                 string FirmwareChecksumSha256, string RegistrationType, long Revision,
-                string Operation, int BoxNumber, string BoxSerial)>();
+                string Operation, int BoxNumber, string BoxSerial, string OldSerial)>();
 
             using var connection = OpenConnection();
             using var selectCommand = connection.CreateCommand();
@@ -1104,7 +1256,7 @@ namespace FCatFlasher.Services
                 """
                 SELECT id, user_id, serial_number, mcu_id, mcu_name, firmware_name,
                        firmware_path, firmware_checksum_sha256, registration_type, revision,
-                       operation, box_number, box_serial
+                       operation, box_number, box_serial, old_serial_number
                 FROM pending_device_registrations
                 WHERE is_synced = 0
                 ORDER BY id;
@@ -1128,7 +1280,8 @@ namespace FCatFlasher.Services
                         reader.GetInt64(9),
                         reader.GetString(10),
                         reader.GetInt32(11),
-                        reader.GetString(12)));
+                        reader.GetString(12),
+                        reader.GetString(13)));
                 }
             }
 
@@ -1136,7 +1289,18 @@ namespace FCatFlasher.Services
             {
                 try
                 {
-                    if (item.Operation == "BOX_ADD")
+                    if (item.Operation == "REPLACE")
+                        apiService.ReplaceDeviceRegistration(
+                            item.OldSerial,
+                            item.UserId,
+                            item.SerialNumber,
+                            item.McuId,
+                            item.McuName,
+                            item.FirmwareName,
+                            item.FirmwarePath,
+                            item.FirmwareChecksumSha256,
+                            item.RegistrationType);
+                    else if (item.Operation == "BOX_ADD")
                         apiService.AddBoardToBox(
                             item.UserId,
                             item.BoxNumber,

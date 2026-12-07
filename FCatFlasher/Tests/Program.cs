@@ -32,6 +32,7 @@ internal static class Program
                 await Test("missing rework serial is counted for every board", TestMissingReworkSerialCounter);
                 await Test("missing rework serial creates separate database rows", TestMissingReworkSerialDatabaseRows);
                 await Test("missing rework serial is derived from MCU serial", TestReworkSerialFromMcu);
+                await Test("rework serial format follows the board type", TestReworkSerialFormat);
                 await Test("revision migration preserves pending data", TestMigration);
                 await Test("device update during HTTP remains pending", () => TestRevision(false));
                 await Test("rework update during HTTP remains pending", () => TestRevision(true));
@@ -39,6 +40,8 @@ internal static class Program
                 await Test("rework save is atomic", TestAtomicSave);
                 await Test("production box survives restart and completes atomically", TestProductionBoxRecovery);
                 await Test("completed box boards can be replaced and appended", TestCompletedBoxEditing);
+                await Test("board replacement updates boxes and is sent as PUT", TestBoardReplacementDatabase);
+                await Test("board replacement flashes one board and stops", TestBoardReplacementCycle);
                 await Test("cancelled native operation is not started", TestCancelledFirmware);
                 await Test("initial API loading leaves the dispatcher responsive", TestAsyncInitialization);
                 await Test("idle window closes after asynchronous shutdown", TestWindowClose);
@@ -228,6 +231,22 @@ internal static class Program
         return Task.CompletedTask;
     }
 
+    private static async Task TestReworkSerialFormat()
+    {
+        var (vm, _, _, _) = ViewModel();
+        Set(vm, "_workMode", Enum.Parse(Field(vm, "_workMode").FieldType, "Reflash"));
+        bool Accepts(string serial) => (bool)Invoke(vm, "IsSerialReadyForCurrentMode", serial)!;
+
+        Set(vm, "_boardType", BoardType.Fcat2);
+        Check(Accepts("V 1234567") && Accepts("V1234567"), "FCAT2 serial rejected");
+        Check(!Accepts("D1234567") && !Accepts("D123456") && !Accepts("V 123456") && !Accepts(""),
+            "Wrong serial accepted for FCAT2 rework");
+
+        Set(vm, "_boardType", BoardType.Fcat);
+        Check(Accepts("D1234567") && Accepts("D123456") && !Accepts("V 1234567"), "FCAT rework serial check changed");
+        await vm.ShutdownAsync();
+    }
+
     private static (LocalDatabaseService Db, string Path) Database()
     {
         string path = Path.Combine(TestRoot, Guid.NewGuid() + ".db");
@@ -316,6 +335,85 @@ internal static class Program
         Check(synced.IsSynced && !db.UpdatePendingBoxReport(synced.LocalId, appended),
             "Synchronized box remained editable");
         return Task.CompletedTask;
+    }
+
+    private static async Task TestBoardReplacementDatabase()
+    {
+        var (db, path) = Database();
+        db.SaveFlashedBoard("1", "", "D0000002", "MCU2", "STM32G0", "fw", "PRODUCTION", "", "fw.hex");
+        db.AddPendingBoxReport("1", new BoxReport
+        {
+            BoxNumber = 5, Quantity = 3, FirmwareName = "fw", SerialNumbersText = "D0000001-D0000003",
+            FirstSerial = "D0000001", LastSerial = "D0000003"
+        });
+        Sql(path, "UPDATE pending_box_reports SET is_synced = 1");
+        Sql(path, "UPDATE pending_device_registrations SET is_synced = 1");
+        Check(db.FindProductionBoard("mcu2")?.SerialNumber == "D0000002", "Board was not found by MCU");
+        Check(db.FindBoxNumberOfSerial("D0000002") == 5, "Box of the board was not found");
+
+        ReplacedBox? box = db.ReplaceBoard("1", "D0000002", "D0000009", "MCU9", "G0", "fw", "fw.hex");
+        BoxReport report = db.LoadPendingBoxReports().Single();
+        Check(box is { BoxNumber: 5, IsSynced: true, CurrentBoxUserId: null }, "Wrong replaced box");
+        Check(report.Quantity == 3 && report.SerialNumbersText == "D0000001, D0000003, D0000009",
+            "Completed box was not updated");
+        Check(report.IsSynced, "A sent box would be sent again as a second box");
+        Check(db.FindProductionBoard("D0000002") == null && db.FindProductionBoard("MCU2") == null,
+            "The replaced board is still found");
+        Check(db.FindProductionBoard("D0000009")?.McuId == "MCU9", "The new board is not found");
+        Check(db.CountPendingDeviceRegistrationsFrom(DateTime.Now, "PRODUCTION") == 1 &&
+              db.LoadProductionFirmwareReport(DateTime.Today, DateTime.Today).Single().Quantity == 1,
+            "A replacement was counted as one more board");
+
+        // MCU only: the serial and the box stay.
+        Check(db.ReplaceBoard("1", "D0000009", "D0000009", "MCU10", "G0", "fw", "fw.hex") == null,
+            "An MCU replacement changed a box");
+        Check(db.FindProductionBoard("D0000009")?.McuId == "MCU10", "New MCU was not stored");
+
+        // Rejected by the box: nothing is queued.
+        bool failed = false;
+        try { db.ReplaceBoard("1", "D0000001", "D0000003", "X", "G0", "fw", "fw.hex"); }
+        catch (InvalidOperationException) { failed = true; }
+        Check(failed && Sql(path, "SELECT COUNT(*) FROM pending_device_registrations") == 3,
+            "A rejected replacement was partly saved");
+
+        var requests = new List<string>();
+        var api = new ApiService("http://test.invalid/", new Handler(async request =>
+            requests.Add($"{request.Method} {request.RequestUri!.AbsolutePath} {await request.Content!.ReadAsStringAsync()}")));
+        await Task.Run(() => db.SyncPending(api));
+        Check(requests.Count == 2 &&
+              requests[0].StartsWith("PUT /api/device-registrations/D0000002 ") &&
+              requests[0].Contains("\"serialNumber\":\"D0000009\"") && requests[0].Contains("\"mcuId\":\"MCU9\"") &&
+              requests[1].StartsWith("PUT /api/device-registrations/D0000009 "),
+            "Replacements were not sent as PUT by the old serial: " + string.Join("; ", requests));
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE is_synced = 0") == 0,
+            "Sent replacements stayed in the queue");
+    }
+
+    private static async Task TestBoardReplacementCycle()
+    {
+        var (vm, firmware, serial, path) = ViewModel();
+        var db = new LocalDatabaseService(path);
+        db.SaveFlashedBoard("1", "", "D0000001", "OLD", "STM32G0", "fw", "PRODUCTION", "", "fw.hex",
+            new ProductionBoxState { BoxNumber = 4, BoxQuantity = 2, FirmwareName = "fw", SerialNumbers = ["D0000001"] });
+        var tracking = (BoxTrackingService)Field(vm, "_boxTracking").GetValue(vm)!;
+        tracking.Restore(db.LoadProductionBox("1")!);
+
+        Task run = (Task)Invoke(vm, "RunBoardReplacement", "D0000001", "D0000002")!;
+        await Until(() => vm.Status == "Testing");
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations") == 1, "Old data changed before the test");
+        EmitReport(vm);
+        await run;
+
+        Check(firmware.ProductionWrites == 1 && !vm.IsBusy && vm.Status == "Board replaced",
+            "Replacement did not flash exactly one board and stop: " + vm.Status);
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE operation = 'REPLACE' " +
+            "AND old_serial_number = 'D0000001' AND serial_number = 'D0000002' AND mcu_id = 'ABC123'") == 1,
+            "Replacement was not queued");
+        Check(tracking.GetState(2, "fw").SerialNumbers.Single() == "D0000002" &&
+              db.LoadProductionBox("1")!.SerialNumbers.Single() == "D0000002", "Current box was not updated");
+        Check(serial.Commands[^1] == "POWER_OFF", "Power stayed on after the replacement");
+        Check(Field(vm, "_pendingReplacement").GetValue(vm) == null, "Replacement stayed active");
+        await vm.ShutdownAsync();
     }
 
     private static long Sql(string path, string sql)
@@ -464,6 +562,8 @@ internal static class Program
         File.WriteAllText(vm.FirmwarePath, "fake");
         vm.G0FirmwarePath = vm.FirmwarePath;
         vm.BoxQuantity = 2;
+        // The operator's settings of this PC must not affect the fake report (SIG: 1).
+        vm.FixturePwm = 0;
         return (vm, firmware, serial, path);
     }
 

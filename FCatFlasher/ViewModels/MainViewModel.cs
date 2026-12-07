@@ -76,7 +76,8 @@ namespace FCatFlasher.ViewModels
         private bool _startRunTimerOnBoardDetected;
         private bool _startingFlashAfterSerial;
         private bool _retryingProductionBoard;
-        private PendingBoxReplacement? _pendingBoxReplacement;
+        // "Заміна плати": одна плата, яка після тесту і прошивки записується замість старої.
+        private PendingReplacement? _pendingReplacement;
         // "Додати плату в коробку": одна плата, прошита прошивкою коробки і записана в цю коробку.
         private PendingBoxAddition? _pendingBoxAddition;
         private bool _boxAdditionSaved;
@@ -636,7 +637,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 async () =>
                 {
                     if (SelectBoardType())
-                        await StartBoxReplacement();
+                        await StartBoardReplacement();
                 },
                 () => !IsBusy);
 
@@ -1231,7 +1232,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
         {
             string serial = !string.IsNullOrWhiteSpace(_currentBoardSerial)
                 ? _currentBoardSerial
-                : _pendingBoxAddition?.Serial ?? _pendingBoxReplacement?.SerialNumber ?? ScannedSerial.Trim();
+                : _pendingBoxAddition?.Serial ?? _pendingReplacement?.NewSerial ?? ScannedSerial.Trim();
 
             if (_boardType == BoardType.Fcat2)
                 serial = NormalizeFcat2Serial(serial);
@@ -1833,7 +1834,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 _cycleState = CycleState.WaitingSerial;
                 IsSerialInputEnabled = true;
                 if (_workMode == WorkMode.Reflash)
-                    Log += ">>> Введіть серійний номер D + 6 або 7 цифр для початку прошивки...\n";
+                    Log += _boardType == BoardType.Fcat2
+                        ? ">>> Введіть серійний номер V + 7 цифр для початку прошивки...\n"
+                        : ">>> Введіть серійний номер D + 6 або 7 цифр для початку прошивки...\n";
                 if (IsSerialReadyForCurrentMode(ScannedSerial))
                     ScheduleNextStepAfterSerialEntered();
 
@@ -1949,8 +1952,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
         {
             string trimmedSerial = serial.Trim();
 
-            if (_boardType == BoardType.Fcat2 && IsFcat2Serial(trimmedSerial))
-                return true;
+            // FCAT2 boards only have V serials: a D serial is a wrong board or a wrong board type.
+            if (_boardType == BoardType.Fcat2)
+                return IsFcat2Serial(trimmedSerial);
 
             if ((trimmedSerial.Length != 7 && trimmedSerial.Length != 8) ||
                 char.ToUpperInvariant(trimmedSerial[0]) != 'D')
@@ -2334,7 +2338,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             else
                 await RegisterDeviceInDatabase(firmwareToFlash);
 
-            if (!_skipFlashRegistration)
+            if (!_skipFlashRegistration && _pendingReplacement == null)
                 RegisterUniqueFlashedBoard();
 
             Status = "Flash OK";
@@ -2346,6 +2350,16 @@ MainViewModelHelpers.ShowTestErrorDialog,
             Log += "Прошивку завершено\n";
 
             Log += ">>> Заберіть плату зі стенда...\n";
+
+            if (_pendingReplacement != null)
+            {
+                // One board only: the cycle ends here (no restart).
+                await _stand.SendCommand("POWER_OFF", PowerOffBeforeRestartDelayMs);
+                LogCurrentBoardCycleTime();
+                Status = "Board replaced";
+                Log += "=== ЗАМІНУ ПЛАТИ ЗАВЕРШЕНО: ЦИКЛ ЗУПИНЕНО ===\n";
+                return;
+            }
 
             if (_pendingBoxAddition != null && _boxAdditionSaved)
             {
@@ -2413,7 +2427,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
             if (_workMode == WorkMode.Production)
             {
                 _retryingProductionBoard = !string.IsNullOrWhiteSpace(_currentBoardSerial);
-                Log += "=== Після підтвердження помилки запускаємо наступний цикл ===\n";
+                Log += _pendingReplacement != null
+                    ? $"=== ЗАМІНА ПЛАТИ {_pendingReplacement.OldSerial}: ОЧІКУВАННЯ ПОВТОРНОГО ТЕСТУ ===\n"
+                    : "=== Після підтвердження помилки запускаємо наступний цикл ===\n";
                 await PowerOffAndRestartProductionCycle();
                 return;
             }
@@ -2880,47 +2896,48 @@ MainViewModelHelpers.ShowTestErrorDialog,
         private sealed record PendingBoxAddition(int BoxLocalId, int BoxNumber, string FirmwareName,
             string FirmwarePath, string Serial);
 
-        private async Task StartBoxReplacement()
+        /// <summary>
+        /// "Заміна плати" (як у PCBTester): нова плата на стенді проходить UART-тест і виробничу
+        /// прошивку, і лише після цього записується замість старої локально і на сервері (REPLACE).
+        /// </summary>
+        private async Task StartBoardReplacement()
         {
-            if (_currentUser.IsOffline)
+            if (!System.IO.File.Exists(FirmwarePath))
             {
-                MessageBox.Show("Для запису нового MCU ID потрібне з’єднання із сервером.",
+                MessageBox.Show("Оберіть файл прошивки на вкладці «Прошивка».",
                     "Заміна плати", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return;
             }
 
-            var window = new global::FCatFlasher.EditBoxBoardWindow(0, replace: true)
+            var window = new global::FCatFlasher.BoardReplacementWindow(
+                _localDatabaseService,
+                IsProductionSerialValid,
+                serial => _boardType == BoardType.Fcat2 ? NormalizeFcat2Serial(serial) : serial.Trim(),
+                _boardType == BoardType.Fcat2 ? "V + 7 цифр" : "D + 7 цифр",
+                System.IO.Path.GetFileName(FirmwarePath))
             {
                 Owner = Application.Current.MainWindow
             };
-            window.SetMcuReplacementMode();
             if (window.ShowDialog() != true)
                 return;
-
-            List<BoxReport> localReports = _localDatabaseService.LoadPendingBoxReports().ToList();
-            BoxReport? source = localReports.FirstOrDefault(report => BoxReportEditor.Contains(report, window.OldSerial));
-            if (source == null)
-            {
-                source = _apiService.LoadBoxReports()
-                    .FirstOrDefault(report => BoxReportEditor.Contains(report, window.OldSerial));
-            }
-
-            if (source == null)
-            {
-                MessageBox.Show($"Плату {window.OldSerial} не знайдено в завершених коробках.",
-                    "Заміна плати", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
 
             if (!EnsureConnected())
                 return;
 
-            _pendingBoxReplacement = new PendingBoxReplacement(window.OldSerial, source.BoxNumber);
-            _workMode = WorkMode.TestFirmware;
-            _stlinkSelectedForRun = false;
+            await RunBoardReplacement(window.OldSerial, window.NewSerial);
+        }
+
+        private async Task RunBoardReplacement(string oldSerial, string newSerial)
+        {
+            _pendingReplacement = new PendingReplacement(oldSerial, newSerial);
+            _workMode = WorkMode.Production;
+            _singleProductionFlash = true;
+            _measureBoardCycleTime = true;
             _startRunTimerOnBoardDetected = true;
+            _stlinkSelectedForRun = false;
             ResetRunTimer();
-            Log += $"=== ЗАМІНА ПЛАТИ {window.OldSerial}, коробка № {source.BoxNumber}: очікується новий MCU ===\n";
+            Log += $"=== ЗАМІНА ПЛАТИ {oldSerial} -> {newSerial}, " +
+                   $"прошивка {System.IO.Path.GetFileName(FirmwarePath)} ===\n";
 
             try
             {
@@ -2928,9 +2945,65 @@ MainViewModelHelpers.ShowTestErrorDialog,
             }
             finally
             {
-                _pendingBoxReplacement = null;
+                _pendingReplacement = null;
+                _singleProductionFlash = false;
+                _measureBoardCycleTime = false;
             }
         }
+
+        /// <summary>
+        /// Записує успішну заміну в локальну базу і чергу на сервер; кількість прошитих плат не змінюється.
+        /// </summary>
+        private async Task SaveBoardReplacement(PendingReplacement replacement, string firmwarePath)
+        {
+            string userId = _currentUser.Id;
+            string mcuId = GetCurrentMcuId();
+            string mcuName = GetCurrentMcuName();
+            string firmwareName = GetCurrentFirmwareName(firmwarePath);
+            ReplacedBox? box;
+            try
+            {
+                // Not on the UI thread: the database lock is held while a background sync is running.
+                box = await Task.Run(() => _localDatabaseService.ReplaceBoard(userId,
+                    replacement.OldSerial, replacement.NewSerial, mcuId, mcuName, firmwareName, firmwarePath));
+            }
+            catch (Exception ex)
+            {
+                throw new RegistrationException(
+                    $"Плату {replacement.NewSerial} прошито, але заміну плати {replacement.OldSerial} не записано.", ex);
+            }
+
+            Log += $"=== ПЛАТУ {replacement.OldSerial} ЗАМІНЕНО; " +
+                   $"НОВИЙ СЕРІЙНИК: {replacement.NewSerial}; MCU: {mcuId} ===\n";
+
+            if (box == null)
+            {
+                if (!string.Equals(replacement.OldSerial, replacement.NewSerial, StringComparison.OrdinalIgnoreCase))
+                    Log += $"Плати {replacement.OldSerial} немає в жодній коробці на цьому ПК: " +
+                           "локально коробку не оновлено.\n";
+            }
+            else if (box.CurrentBoxUserId != null)
+            {
+                if (box.CurrentBoxUserId == userId &&
+                    _localDatabaseService.LoadProductionBox(userId) is { } currentBox)
+                    _boxTracking.Restore(currentBox);
+                Log += $"Незавершену коробку № {box.BoxNumber} оновлено: " +
+                       $"{replacement.OldSerial} -> {replacement.NewSerial}.\n";
+            }
+            else
+            {
+                _boxTracking.LoadReports(_localDatabaseService.LoadPendingBoxReports());
+                Log += $"Коробку № {box.BoxNumber} оновлено: {box.SerialNumbersText}\n";
+                if (box.IsSynced)
+                    Log += "Коробку вже відправлено на сервер: сервер оновить її під час синхронізації заміни.\n";
+            }
+
+            LoadLocalDataForCurrentTab();
+            if (!_currentUser.IsOffline)
+                ScheduleBackgroundSync();
+        }
+
+        private sealed record PendingReplacement(string OldSerial, string NewSerial);
 
         /// <summary>
         /// Реєструє плату через API або локально, якщо API недоступний.
@@ -2941,8 +3014,11 @@ MainViewModelHelpers.ShowTestErrorDialog,
         private async Task RegisterDeviceInDatabase(string firmwarePath)
         {
             if (_workMode == WorkMode.TestFirmware)
+                return;
+
+            if (_pendingReplacement != null && _workMode == WorkMode.Production)
             {
-                await RegisterTestDeviceInDatabase();
+                await SaveBoardReplacement(_pendingReplacement, firmwarePath);
                 return;
             }
 
@@ -2990,44 +3066,6 @@ MainViewModelHelpers.ShowTestErrorDialog,
             if (!_currentUser.IsOffline)
                 ScheduleBackgroundSync();
         }
-
-        private async Task RegisterTestDeviceInDatabase()
-        {
-            if (_currentUser.IsOffline)
-            {
-                IncrementTodayCounter(TestRegistrationType);
-                return;
-            }
-
-            string serial = GetCurrentBoardSerial();
-            string mcuId = GetCurrentMcuId();
-            string mcuName = GetCurrentMcuName();
-            try
-            {
-                await Task.Run(() => _apiService.AddDeviceRegistration(
-                    _currentUser.Id, serial, mcuId, mcuName,
-                    string.Empty, string.Empty, string.Empty, TestRegistrationType));
-            }
-            catch (Exception ex)
-            {
-                Log += "API ERROR: " + ex.Message + "\n";
-                if (_pendingBoxReplacement != null)
-                {
-                    throw new RegistrationException(
-                        $"Новий MCU ID для плати {_pendingBoxReplacement.SerialNumber} не записано.", ex);
-                }
-                Log += "=== OFFLINE: тестову плату не збережено в локальну базу ===\n";
-            }
-
-            IncrementTodayCounter(TestRegistrationType);
-            if (_pendingBoxReplacement != null)
-            {
-                Log += $"=== ПЛАТА {_pendingBoxReplacement.SerialNumber}: записано новий MCU ID {mcuId}, коробка № {_pendingBoxReplacement.BoxNumber} ===\n";
-                _pendingBoxReplacement = null;
-            }
-        }
-
-        private sealed record PendingBoxReplacement(string SerialNumber, int BoxNumber);
 
         private string GetCurrentOrderIdForLocalRegistration()
         {

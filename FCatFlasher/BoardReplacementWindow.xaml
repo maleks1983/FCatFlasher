@@ -1,0 +1,58 @@
+<Window
+    x:Class="FCatFlasher.BoardReplacementWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Заміна плати"
+    Width="680"
+    MinWidth="620"
+    SizeToContent="Height"
+    ResizeMode="CanResizeWithGrip"
+    WindowStartupLocation="CenterOwner">
+    <StackPanel Margin="20">
+        <TextBlock
+            FontSize="15"
+            FontWeight="SemiBold"
+            Text="Введіть серійний номер плати або MCU, яку потрібно замінити."
+            TextWrapping="Wrap" />
+        <StackPanel Margin="0,12,0,0" Orientation="Horizontal">
+            <TextBox
+                x:Name="OldSerialTextBox"
+                Width="400"
+                Height="30"
+                Padding="5"
+                VerticalContentAlignment="Center"
+                TextChanged="OldSerialTextBox_TextChanged" />
+            <Button
+                x:Name="SearchButton"
+                Width="110"
+                Height="30"
+                Margin="10,0,0,0"
+                Click="Search_Click"
+                Content="Пошук"
+                IsDefault="True" />
+        </StackPanel>
+        <Border Margin="0,12,0,0" Padding="10" BorderBrush="Gray" BorderThickness="1">
+            <TextBlock x:Name="SearchResultTextBlock" TextWrapping="Wrap" />
+        </Border>
+        <StackPanel x:Name="NewSerialPanel" Margin="0,12,0,0" IsEnabled="False">
+            <TextBlock Margin="0,0,0,4" Text="Серійний номер нової плати (можна залишити старий)" TextWrapping="Wrap" />
+            <TextBox x:Name="NewSerialTextBox" Height="30" Padding="5" VerticalContentAlignment="Center" />
+        </StackPanel>
+        <TextBlock x:Name="FirmwareTextBlock" Margin="0,12,0,0" TextWrapping="Wrap" />
+        <TextBlock
+            Margin="0,12,0,0"
+            Foreground="Gray"
+            Text="Після натискання «Почати тест» підключіть нову плату. Старі дані буде замінено лише після успішного UART-тесту і прошивки."
+            TextWrapping="Wrap" />
+        <StackPanel Margin="0,16,0,0" HorizontalAlignment="Right" Orientation="Horizontal">
+            <Button Width="100" Height="30" Margin="0,0,8,0" Content="Скасувати" IsCancel="True" />
+            <Button
+                x:Name="StartTestButton"
+                Width="120"
+                Height="30"
+                Click="StartTest_Click"
+                Content="Почати тест"
+                IsEnabled="False" />
+        </StackPanel>
+    </StackPanel>
+</Window>
