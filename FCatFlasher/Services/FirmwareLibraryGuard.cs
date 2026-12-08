@@ -39,7 +39,16 @@ namespace FCatFlasher.Services
             if (path.Length == 0 || !File.Exists(path))
                 return new(false, string.Empty, $"Файл прошивки не знайдено: {path}");
 
-            string checksum = ComputeChecksum(path);
+            string checksum;
+            try
+            {
+                checksum = ComputeChecksum(path);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Наприклад, файл відкрито в іншій програмі.
+                return new(false, string.Empty, $"Не вдалося прочитати файл прошивки «{fileName}»: {ex.Message}");
+            }
 
             IReadOnlyList<FirmwareLibraryEntry>? library = null;
             string source = "бібліотека на сервері";

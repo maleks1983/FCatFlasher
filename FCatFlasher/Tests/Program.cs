@@ -782,6 +782,11 @@ internal static class Program
         FirmwareCheckResult rejected = guard.Check(unknown, online: true);
         Check(!rejected.Allowed && rejected.Message.Contains("немає в бібліотеці"), "Unknown firmware was allowed");
         Check(!guard.Check(Path.Combine(directory, "missing.hex"), online: true).Allowed, "Missing file was allowed");
+        using (new FileStream(known, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            FirmwareCheckResult locked = guard.Check(known, online: true);
+            Check(!locked.Allowed && locked.Message.Contains("Не вдалося прочитати"), "Locked file was not refused: " + locked.Message);
+        }
 
         // No connection: the last library copy is used.
         library = null;
