@@ -56,7 +56,7 @@ internal static class Program
                 await Test("firmware mismatch shows a dialog and resumes after OK", TestWrongFirmware);
                 await Test("registration failure stops without counting a board", TestRegistrationFailure);
                 await Test("firmware is checked against the server library before flashing", TestFirmwareLibraryGuard);
-                await Test("server 422 keeps a registration queued, 400 takes it out", TestServerRejections);
+                await Test("server 422 and 400 keep a registration queued, 400 without a serial takes it out", TestServerRejections);
                 Console.WriteLine($"PASS: {_passed} regression checks");
             }
             catch (Exception ex)
@@ -801,6 +801,8 @@ internal static class Program
         var (db, path) = Database();
         db.AddPendingDeviceRegistration("1", "", "D1234567", "ABC", "STM32G0", "fw", "PRODUCTION");
         db.AddPendingDeviceRegistration("1", "", "D7654321", "DEF", "STM32G0", "fw", "PRODUCTION");
+        db.AddPendingDeviceRegistration("1", "", "D1111111", "GHI", "STM32G0", "fw", "PRODUCTION");
+        Sql(path, "UPDATE pending_device_registrations SET serial_number = '' WHERE serial_number = 'D1111111'");
         var api = new ApiService("http://test.invalid/", new StatusHandler(request =>
             request.Content!.ReadAsStringAsync().Result.Contains("D1234567")
                 ? HttpStatusCode.UnprocessableEntity
@@ -810,13 +812,27 @@ internal static class Program
         catch (InvalidOperationException ex) { message = ex.Message; }
 
         Check(message.Contains("прошивки немає в бібліотеці") && message.Contains("залишено в черзі") &&
-              message.Contains("некоректний") && message.Contains("прибрано з черги"),
+              message.Contains("після виправлення причини на сервері") && message.Contains("прибрано з черги"),
             "Rejections were not explained: " + message);
         Check(Sql(path, "SELECT is_synced FROM pending_device_registrations WHERE serial_number = 'D1234567'") == 0,
             "A 422 registration left the queue");
-        Check(Sql(path, "SELECT is_synced FROM pending_device_registrations WHERE serial_number = 'D7654321'") == 2 &&
+        Check(Sql(path, "SELECT is_synced FROM pending_device_registrations WHERE serial_number = 'D7654321'") == 0,
+            "A 400 registration left the queue");
+        Check(Sql(path, "SELECT is_synced FROM pending_device_registrations WHERE serial_number = ''") == 2 &&
               Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE sync_error LIKE '%HTTP 400%'") == 1,
-            "A 400 registration stayed in the queue");
+            "A 400 registration without a serial stayed in the queue");
+
+        // The previous version took every 400 out of the queue: those with a serial come back.
+        Sql(path, "UPDATE pending_device_registrations SET is_synced = 2, sync_error = 'HTTP 400' WHERE serial_number = 'D7654321'");
+        db.Initialize();
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE is_synced = 0 AND sync_error = ''") == 2 &&
+              Sql(path, "SELECT is_synced FROM pending_device_registrations WHERE serial_number = ''") == 2,
+            "Rejected registrations were not put back correctly");
+
+        var accepting = new ApiService("http://test.invalid/", new StatusHandler(_ => HttpStatusCode.OK));
+        await Task.Run(() => db.SyncPending(accepting));
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE is_synced = 1") == 2,
+            "Queued registrations were not sent after the server accepted them");
     }
 
     private sealed class StatusHandler(Func<HttpRequestMessage, HttpStatusCode> status) : HttpMessageHandler

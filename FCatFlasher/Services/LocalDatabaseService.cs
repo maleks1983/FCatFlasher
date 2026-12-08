@@ -198,10 +198,28 @@ namespace FCatFlasher.Services
             EnsureColumn(connection, "pending_device_registrations", "box_serial", "TEXT NOT NULL DEFAULT ''");
             // REPLACE: плата serial_number замінила плату old_serial_number.
             EnsureColumn(connection, "pending_device_registrations", "old_serial_number", "TEXT NOT NULL DEFAULT ''");
-            // is_synced = 2: сервер відхилив запис (HTTP 400), повтор не допоможе; причина в sync_error.
+            // is_synced = 2: запис без серійного номера, який сервер відхилив (HTTP 400); причина в sync_error.
             EnsureColumn(connection, "pending_device_registrations", "sync_error", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(connection, "pending_rework_registrations", "sync_error", "TEXT NOT NULL DEFAULT ''");
+            RequeueRejected(connection);
             EnsureUniquePendingReworkSerials(connection);
+        }
+
+/// <summary>
+/// Попередня версія прибирала з черги кожен запис із відповіддю 400, зокрема через невідомого
+/// оператора. Записи із серійним номером повертаються в чергу.
+/// </summary>
+        private static void RequeueRejected(SqliteConnection connection)
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                UPDATE pending_device_registrations SET is_synced = 0, sync_error = ''
+                WHERE is_synced = 2 AND trim(serial_number) <> '';
+                UPDATE pending_rework_registrations SET is_synced = 0, sync_error = ''
+                WHERE is_synced = 2 AND trim(serial_number) <> '';
+                """;
+            command.ExecuteNonQuery();
         }
 
         public void SaveDiagnosticReport(string code, string report, bool passed)
@@ -1331,9 +1349,9 @@ namespace FCatFlasher.Services
                 }
                 catch (Exception ex)
                 {
-                    if (ServerRejection.IsInvalidRecord(ex))
+                    if (ServerRejection.IsHopeless(ex, item.SerialNumber))
                         MarkRejected("pending_device_registrations", item.Id, item.Revision, ex.Message);
-                    errors.Add($"Плата #{item.Id} ({item.SerialNumber}): {ex.Message}{ServerRejection.QueueOutcome(ex)}");
+                    errors.Add($"Плата #{item.Id} ({item.SerialNumber}): {ex.Message}{ServerRejection.QueueOutcome(ex, item.SerialNumber)}");
                 }
             }
         }
@@ -1462,15 +1480,15 @@ namespace FCatFlasher.Services
                 }
                 catch (Exception ex)
                 {
-                    if (ServerRejection.IsInvalidRecord(ex))
+                    if (ServerRejection.IsHopeless(ex, item.SerialNumber))
                         MarkRejected("pending_rework_registrations", item.Id, item.Revision, ex.Message);
-                    errors.Add($"Rework #{item.Id} ({item.SerialNumber}): {ex.Message}{ServerRejection.QueueOutcome(ex)}");
+                    errors.Add($"Rework #{item.Id} ({item.SerialNumber}): {ex.Message}{ServerRejection.QueueOutcome(ex, item.SerialNumber)}");
                 }
             }
         }
 
 /// <summary>
-/// Прибирає з черги запис, який сервер відхилив як некоректний (HTTP 400): запис лишається
+/// Прибирає з черги запис без серійного номера, який сервер відхилив (HTTP 400): запис лишається
 /// в локальній базі з причиною відмови, але більше не відправляється.
 /// </summary>
         private void MarkRejected(string tableName, int id, long revision, string error)
