@@ -465,7 +465,7 @@ internal static class Program
         var tracking = (BoxTrackingService)Field(vm, "_boxTracking").GetValue(vm)!;
         tracking.Restore(db.LoadProductionBox("1")!);
 
-        Task run = (Task)Invoke(vm, "RunBoardReplacement", "D0000001", "D0000002")!;
+        Task run = (Task)Invoke(vm, "RunBoardReplacement", "D0000001", "D0000002", null!)!;
         await Until(() => vm.Status == "Testing");
         Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations") == 1, "Old data changed before the test");
         EmitReport(vm);
