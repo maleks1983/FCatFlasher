@@ -284,6 +284,7 @@ namespace FCatFlasher.Services
             Dictionary<long, ProductResponse> productsById = products?
                 .ToDictionary(product => product.Id)
                 ?? new Dictionary<long, ProductResponse>();
+            Dictionary<long, string> profilesByBoardType = LoadBoardTypeProfiles();
 
             return tasks
                 .Where(task => task.Rework == true
@@ -297,6 +298,13 @@ namespace FCatFlasher.Services
                     productsById.TryGetValue(
                         task.ProductId ?? 0,
                         out ProductResponse? product);
+                    string? profile = product?.BoardTypeId is long boardTypeId
+                        && profilesByBoardType.TryGetValue(boardTypeId, out string? found)
+                            ? found
+                            : null;
+                    string c0FirmwareName = product?.C0FirmwareName?.Trim()
+                        ?? task.C0FirmwareName?.Trim()
+                        ?? string.Empty;
 
                     return new ReworkOrderInfo
                     {
@@ -311,18 +319,75 @@ namespace FCatFlasher.Services
                         FirmwareName = product?.FirmwareName?.Trim()
                             ?? task.FirmwareName?.Trim()
                             ?? string.Empty,
-                        C0FirmwareName = product?.C0FirmwareName?.Trim()
-                            ?? task.C0FirmwareName?.Trim()
-                            ?? string.Empty,
+                        C0FirmwareName = c0FirmwareName,
                         G0FirmwareName = product?.G0FirmwareName?.Trim()
                             ?? task.G0FirmwareName?.Trim()
                             ?? string.Empty,
                         C0FirmwareId = product?.C0FirmwareId ?? task.C0FirmwareId,
-                        G0FirmwareId = product?.G0FirmwareId ?? task.G0FirmwareId
+                        G0FirmwareId = product?.G0FirmwareId ?? task.G0FirmwareId,
+                        Comment = task.Comment?.Trim() ?? string.Empty,
+                        CaseViewUrl = task.CaseViewUrl?.Trim()
+                            ?? product?.CaseViewUrl?.Trim()
+                            ?? string.Empty,
+                        BoardType = ReworkOrderInfo.ResolveBoardType(
+                            profile, product?.BoardTypeName, c0FirmwareName)
                     };
                 })
                 .Where(task => !string.IsNullOrWhiteSpace(task.OrderId))
                 .ToList();
+        }
+
+        /// <summary>Firmware profile (FCAT / FCAT2) of each board type; empty when the server does not answer.</summary>
+        private Dictionary<long, string> LoadBoardTypeProfiles()
+        {
+            try
+            {
+                return Get<List<BoardTypeResponse>>("api/board-types")?
+                    .Where(type => !string.IsNullOrWhiteSpace(type.FirmwareProfile))
+                    .ToDictionary(type => type.Id, type => type.FirmwareProfile!.Trim())
+                    ?? new Dictionary<long, string>();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+            {
+                return new Dictionary<long, string>();
+            }
+        }
+
+        /// <summary>
+        /// Файл з виглядом корпусу виробу (посилання з сервера, напр. /uploads/products/...).
+        /// null, якщо посилання порожнє або файл не завантажився.
+        /// </summary>
+        public byte[]? DownloadCaseView(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return null;
+            try
+            {
+                string target = Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? absolute)
+                    && (absolute.Scheme == Uri.UriSchemeHttp || absolute.Scheme == Uri.UriSchemeHttps)
+                        ? absolute.ToString()
+                        : url.Trim().TrimStart('/');
+                using HttpResponseMessage response = _httpClient
+                    .GetAsync(target)
+                    .GetAwaiter()
+                    .GetResult();
+                if (!response.IsSuccessStatusCode)
+                    return null;
+                return response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or UriFormatException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>Повне посилання на файл сервера (для відкриття в браузері).</summary>
+        public string AbsoluteUrl(string url)
+        {
+            if (Uri.TryCreate(url.Trim(), UriKind.Absolute, out Uri? absolute)
+                && (absolute.Scheme == Uri.UriSchemeHttp || absolute.Scheme == Uri.UriSchemeHttps))
+                return absolute.ToString();
+            return new Uri(_httpClient.BaseAddress!, url.Trim().TrimStart('/')).ToString();
         }
 
         public string DownloadFirmware(long firmwareId, string fileName)
@@ -602,7 +667,9 @@ namespace FCatFlasher.Services
             string? C0FirmwareName,
             string? G0FirmwareName,
             long? C0FirmwareId,
-            long? G0FirmwareId);
+            long? G0FirmwareId,
+            string? Comment = null,
+            string? CaseViewUrl = null);
 
         private sealed record ProductResponse(
             long Id,
@@ -611,7 +678,15 @@ namespace FCatFlasher.Services
             string? C0FirmwareName,
             string? G0FirmwareName,
             long? C0FirmwareId,
-            long? G0FirmwareId);
+            long? G0FirmwareId,
+            string? CaseViewUrl = null,
+            long? BoardTypeId = null,
+            string? BoardTypeName = null);
+
+        private sealed record BoardTypeResponse(
+            long Id,
+            string? Name,
+            string? FirmwareProfile);
 
         private sealed record FirmwareMetadataResponse(
             long Id,
@@ -647,6 +722,23 @@ namespace FCatFlasher.Services
         public string G0FirmwareName { get; set; } = string.Empty;
         public long? C0FirmwareId { get; set; }
         public long? G0FirmwareId { get; set; }
+        public string Comment { get; set; } = string.Empty;
+        public string CaseViewUrl { get; set; } = string.Empty;
+        /// <summary>Тип плати виробу: оператор його не вибирає.</summary>
+        public BoardType BoardType { get; set; } = BoardType.Fcat;
+
+        /// <summary>
+        /// FCAT2, якщо так каже профіль типу плати виробу, назва типу плати або назва прошивки C0
+        /// (fcat2_...: така прошивка буває лише для FCAT2, навіть якщо виріб ще має старий тип fcat).
+        /// </summary>
+        public static BoardType ResolveBoardType(string? profile, string? boardTypeName, string? c0FirmwareName)
+        {
+            bool fcat2 = profile?.Trim().Equals("FCAT2", StringComparison.OrdinalIgnoreCase) == true
+                || boardTypeName?.Trim().StartsWith("FCAT2", StringComparison.OrdinalIgnoreCase) == true
+                || c0FirmwareName?.Trim().StartsWith("fcat2", StringComparison.OrdinalIgnoreCase) == true;
+            return fcat2 ? BoardType.Fcat2 : BoardType.Fcat;
+        }
+
         public string RegistrationOrderId => string.IsNullOrWhiteSpace(TrackingNumber)
             ? OrderId
             : TrackingNumber;

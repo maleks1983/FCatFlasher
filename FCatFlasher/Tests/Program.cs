@@ -64,6 +64,7 @@ internal static class Program
                 await Test("test reflash does not need the firmware library", () => TestTrialFlashWithoutLibrary(true));
                 await Test("start commands are blocked while firmware is being verified", TestStartDuringVerification);
                 await Test("background sync shows a server rejection until it succeeds", TestSyncRejectionWarning);
+                await Test("rework task brings comment, case view and the product's board type", TestReworkTaskDetails);
                 Console.WriteLine($"PASS: {_passed} regression checks");
             }
             catch (Exception ex)
@@ -991,6 +992,51 @@ internal static class Program
     }
 
     private static FieldInfo Field(object target, string name) => target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!;
+    private static Task TestReworkTaskDetails()
+    {
+        var requested = new List<string>();
+        var api = new ApiService("http://test.invalid/", new Handler(request =>
+        {
+            lock (requested) requested.Add(request.RequestUri!.PathAndQuery);
+            return Task.CompletedTask;
+        }, request => request.RequestUri!.AbsolutePath switch
+        {
+            "/api/date-plans/my-active" => """
+                [{"id":11,"box_id":7,"productId":1,"orderRequestId":501,"trackingNumberIn":20450012345678,
+                  "status":"AWAITING_FLASH","rework":true,"completed":false,"quantity":4,
+                  "comment":"  Перевірити кнопку  ","caseViewUrl":"/uploads/products/case.png"},
+                 {"id":12,"productId":2,"orderRequestId":502,"status":"AWAITING_FLASH","rework":true,"completed":false},
+                 {"id":13,"productId":3,"orderRequestId":503,"status":"AWAITING_FLASH","rework":true,"completed":false}]
+                """,
+            "/api/products" => """
+                [{"id":1,"name":"Виріб 2","c0FirmwareId":5,"c0FirmwareName":"fcat2_it8-pb3s","boardTypeId":2,"boardTypeName":"fcat2"},
+                 {"id":2,"name":"Виріб 1","c0FirmwareId":6,"c0FirmwareName":"c0_auto_s30s","boardTypeId":1,"boardTypeName":"fcat"},
+                 {"id":3,"name":"Старий виріб 2","c0FirmwareId":8,"c0FirmwareName":"fcat2_it6-pb3s","boardTypeId":1,"boardTypeName":"fcat"}]
+                """,
+            "/api/board-types" => """
+                [{"id":1,"name":"fcat","firmwareProfile":"FCAT"},{"id":2,"name":"Плата 2","firmwareProfile":"FCAT2"}]
+                """,
+            "/uploads/products/case.png" => "png-bytes",
+            _ => "[]"
+        }));
+
+        IReadOnlyList<ReworkOrderInfo> tasks = api.LoadActiveReworkTasks();
+        Check(tasks.Count == 3, "Expected three rework tasks");
+        ReworkOrderInfo first = tasks[0];
+        Check(first.Comment == "Перевірити кнопку", "Task comment was not loaded");
+        Check(first.CaseViewUrl == "/uploads/products/case.png", "Case view was not loaded");
+        Check(first.TrackingNumber == "20450012345678", "TTN was not loaded");
+        Check(first.BoardType == BoardType.Fcat2, "FCAT2 profile of the product's board type was ignored");
+        Check(tasks[1].BoardType == BoardType.Fcat, "FCAT product became FCAT2");
+        Check(tasks[2].BoardType == BoardType.Fcat2, "fcat2_ firmware on an old fcat product was not FCAT2");
+
+        byte[]? caseView = api.DownloadCaseView(first.CaseViewUrl);
+        Check(caseView != null && System.Text.Encoding.UTF8.GetString(caseView) == "png-bytes", "Case view was not downloaded");
+        Check(api.AbsoluteUrl(first.CaseViewUrl) == "http://test.invalid/uploads/products/case.png", "Wrong case view link");
+        Check(api.DownloadCaseView("") == null, "Empty case view link was requested");
+        return Task.CompletedTask;
+    }
+
     private static void Set(object target, string name, object value) => Field(target, name).SetValue(target, value);
     private static object? Invoke(object target, string name, params object[] args) =>
         target.GetType().GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(target, args);
