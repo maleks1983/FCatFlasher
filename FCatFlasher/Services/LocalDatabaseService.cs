@@ -201,6 +201,9 @@ namespace FCatFlasher.Services
             // is_synced = 2: запис без серійного номера, який сервер відхилив (HTTP 400); причина в sync_error.
             EnsureColumn(connection, "pending_device_registrations", "sync_error", "TEXT NOT NULL DEFAULT ''");
             EnsureColumn(connection, "pending_rework_registrations", "sync_error", "TEXT NOT NULL DEFAULT ''");
+            // SERVER: локальна копія коробки з сервера (закрита на іншому ПК), яку змінили на цьому ПК
+            // заміною плати або додаванням плати. Вона вже на сервері і не впливає на нумерацію коробок.
+            EnsureColumn(connection, "pending_box_reports", "origin", "TEXT NOT NULL DEFAULT 'LOCAL'");
             RequeueRejected(connection);
             EnsureUniquePendingReworkSerials(connection);
         }
@@ -458,6 +461,7 @@ namespace FCatFlasher.Services
 /// реєстрація плати (BOX_ADD, на сервер іде через api/box-reports/add-board) і новий склад
 /// коробки (кількість, діапазон). Повертає true, якщо коробку вже було відправлено на сервер:
 /// тоді її оновить сам сервер, а локальний звіт повторно не відправляється.
+/// Коробка з сервера (LocalId = 0, закрита на іншому ПК) зберігається локальною копією з новим складом.
 /// </summary>
         public bool AddBoardToCompletedBox(string userId, BoxReport updatedBox, string boxSerial,
             string serialNumber, string mcuId, string mcuName, string firmwareName, string firmwarePath)
@@ -467,9 +471,10 @@ namespace FCatFlasher.Services
             {
                 using var connection = OpenConnection();
                 using var transaction = connection.BeginTransaction();
-                bool synced;
-                using (var find = connection.CreateCommand())
+                bool synced = true;
+                if (updatedBox.LocalId > 0)
                 {
+                    using var find = connection.CreateCommand();
                     find.Transaction = transaction;
                     find.CommandText = "SELECT is_synced FROM pending_box_reports WHERE id = $id;";
                     find.Parameters.AddWithValue("$id", updatedBox.LocalId);
@@ -505,7 +510,10 @@ namespace FCatFlasher.Services
                     insert.ExecuteNonQuery();
                 }
 
-                UpdateBoxContents(connection, transaction, updatedBox);
+                if (updatedBox.LocalId > 0)
+                    UpdateBoxContents(connection, transaction, updatedBox);
+                else
+                    AddServerBoxCopy(connection, transaction, userId, updatedBox);
                 transaction.Commit();
                 return synced;
             }
@@ -536,6 +544,36 @@ namespace FCatFlasher.Services
             update.Parameters.AddWithValue("$lastSerial", box.LastSerial);
             update.Parameters.AddWithValue("$id", box.LocalId);
             update.ExecuteNonQuery();
+        }
+
+/// <summary>
+/// Локальна копія коробки з сервера (origin = SERVER, is_synced = 1): на сервер вона повторно
+/// не відправляється, її змінює сам сервер (BOX_ADD, REPLACE).
+/// </summary>
+        private static void AddServerBoxCopy(SqliteConnection connection, SqliteTransaction transaction,
+            string userId, BoxReport box)
+        {
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText =
+                """
+                INSERT INTO pending_box_reports
+                    (user_id, box_number, quantity, firmware_name, serial_numbers, first_serial, last_serial,
+                     created_at_ticks, is_synced, origin)
+                VALUES
+                    ($userId, $boxNumber, $quantity, $firmwareName, $serialNumbers, $firstSerial, $lastSerial,
+                     $createdAtTicks, 1, 'SERVER');
+                """;
+            command.Parameters.AddWithValue("$userId", userId);
+            command.Parameters.AddWithValue("$boxNumber", box.BoxNumber);
+            command.Parameters.AddWithValue("$quantity", box.Quantity);
+            command.Parameters.AddWithValue("$firmwareName", box.FirmwareName);
+            command.Parameters.AddWithValue("$serialNumbers", box.SerialNumbersText);
+            command.Parameters.AddWithValue("$firstSerial", box.FirstSerial);
+            command.Parameters.AddWithValue("$lastSerial", box.LastSerial);
+            command.Parameters.AddWithValue("$createdAtTicks",
+                (box.CreatedAt == default ? DateTime.Now : box.CreatedAt).Ticks);
+            command.ExecuteNonQuery();
         }
 
 /// <summary>
@@ -593,7 +631,7 @@ namespace FCatFlasher.Services
 /// або завершеній. Повертає змінену коробку; null, якщо склад коробок не змінився.
 /// </summary>
         public ReplacedBox? ReplaceBoard(string userId, string oldSerial, string newSerial,
-            string mcuId, string mcuName, string firmwareName, string firmwarePath)
+            string mcuId, string mcuName, string firmwareName, string firmwarePath, BoxReport? serverBox = null)
         {
             string checksum = CalculateFirmwareChecksum(firmwarePath);
             lock (_syncLock)
@@ -627,14 +665,14 @@ namespace FCatFlasher.Services
 
                 ReplacedBox? box = string.Equals(oldSerial, newSerial, StringComparison.OrdinalIgnoreCase)
                     ? null
-                    : ReplaceSerialInBox(connection, transaction, oldSerial, newSerial);
+                    : ReplaceSerialInBox(connection, transaction, userId, oldSerial, newSerial, serverBox);
                 transaction.Commit();
                 return box;
             }
         }
 
         private ReplacedBox? ReplaceSerialInBox(SqliteConnection connection, SqliteTransaction transaction,
-            string oldSerial, string newSerial)
+            string userId, string oldSerial, string newSerial, BoxReport? serverBox)
         {
             foreach ((string boxUserId, ProductionBoxState state) in LoadProductionBoxes(connection, transaction))
             {
@@ -653,7 +691,15 @@ namespace FCatFlasher.Services
             BoxReport? report = LoadPendingBoxReports()
                 .FirstOrDefault(item => BoxReportEditor.Contains(item, oldSerial));
             if (report == null)
-                return null;
+            {
+                // Коробки немає на цьому ПК: зберігаємо копію серверної коробки вже з новою платою.
+                if (serverBox == null || !BoxReportEditor.Contains(serverBox, oldSerial))
+                    return null;
+                if (!BoxReportEditor.TryReplace(serverBox, oldSerial, newSerial, out BoxReport copy, out string copyError))
+                    throw new InvalidOperationException(copyError);
+                AddServerBoxCopy(connection, transaction, userId, copy);
+                return new ReplacedBox(serverBox.BoxNumber, null, IsSynced: true, copy.SerialNumbersText);
+            }
 
             if (!BoxReportEditor.TryReplace(report, oldSerial, newSerial, out BoxReport updated, out string error))
                 throw new InvalidOperationException(error);
@@ -874,7 +920,7 @@ namespace FCatFlasher.Services
             command.CommandText =
                 """
                 SELECT id, box_number, quantity, firmware_name, serial_numbers, first_serial, last_serial,
-                       created_at_ticks, is_synced
+                       created_at_ticks, is_synced, origin
                 FROM pending_box_reports
                 WHERE $fromTicks IS NULL OR created_at_ticks >= $fromTicks
                 ORDER BY id DESC;
@@ -896,7 +942,8 @@ namespace FCatFlasher.Services
                     FirstSerial = reader.GetString(5),
                     LastSerial = reader.GetString(6),
                     CreatedAt = new DateTime(reader.GetInt64(7)),
-                    IsSynced = reader.GetInt32(8) != 0
+                    IsSynced = reader.GetInt32(8) != 0,
+                    IsServerCopy = reader.GetString(9) == "SERVER"
                 });
             }
 

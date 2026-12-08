@@ -27,12 +27,13 @@ namespace FCatFlasher.Services
 
 /// <summary>
 /// Завантажує існуючі звіти, щоб продовжити нумерацію коробок.
+/// Копії коробок з інших ПК нумерацію цього ПК не змінюють.
 /// </summary>
         public void LoadReports(IEnumerable<BoxReport> reports)
         {
             _boxReports.Clear();
 
-            foreach (BoxReport report in reports)
+            foreach (BoxReport report in reports.Where(report => !report.IsServerCopy))
                 _boxReports.Add(report);
 
             if (_boxReports.Count > 0 && !HasCurrentBox)

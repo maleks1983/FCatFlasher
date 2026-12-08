@@ -42,6 +42,7 @@ internal static class Program
                 await Test("completed box boards can be replaced and appended", TestCompletedBoxEditing);
                 await Test("board replacement updates boxes and is sent as PUT", TestBoardReplacementDatabase);
                 await Test("board replacement flashes one board and stops", TestBoardReplacementCycle);
+                await Test("replacement and box addition keep a local copy of a box from another PC", TestServerBoxCopy);
                 await Test("cancelled native operation is not started", TestCancelledFirmware);
                 await Test("initial API loading leaves the dispatcher responsive", TestAsyncInitialization);
                 await Test("idle window closes after asynchronous shutdown", TestWindowClose);
@@ -396,6 +397,63 @@ internal static class Program
             "Replacements were not sent as PUT by the old serial: " + string.Join("; ", requests));
         Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE is_synced = 0") == 0,
             "Sent replacements stayed in the queue");
+    }
+
+    private static async Task TestServerBoxCopy()
+    {
+        var (db, path) = Database();
+        var created = new DateTime(2026, 12, 1, 10, 0, 0);
+        BoxReport ServerBox() => new()
+        {
+            BoxNumber = 7, Quantity = 3, FirmwareName = "fw", SerialNumbersText = "D0000011-D0000013",
+            FirstSerial = "D0000011", LastSerial = "D0000013", CreatedAt = created
+        };
+
+        // Replacement: the box is only on the server.
+        ReplacedBox? box = db.ReplaceBoard("1", "D0000012", "D0000019", "MCU19", "G0", "fw", "fw.hex", ServerBox());
+        Check(box is { BoxNumber: 7, IsSynced: true, CurrentBoxUserId: null }, "Server box copy was not reported");
+        BoxReport copy = db.LoadPendingBoxReports().Single();
+        Check(copy.IsServerCopy && copy.IsSynced && copy.CreatedAt == created &&
+              copy.SerialNumbersText == "D0000011, D0000013, D0000019" && copy.Quantity == 3,
+            "Local copy of the server box is wrong: " + copy.SerialNumbersText);
+        Check(db.FindBoxNumberOfSerial("D0000019") == 7 && db.FindBoxNumberOfSerial("D0000012") == null,
+            "The local copy does not hold the new board");
+
+        // A second replacement in the same box changes the copy, not a second copy.
+        db.ReplaceBoard("1", "D0000011", "D0000018", "MCU18", "G0", "fw", "fw.hex", ServerBox());
+        Check(db.LoadPendingBoxReports().Single().SerialNumbersText == "D0000013, D0000018-D0000019",
+            "The existing local copy was not changed");
+
+        // Box addition into a box from the server.
+        BoxReport other = ServerBox();
+        other.BoxNumber = 8;
+        other.SerialNumbersText = "D0000021-D0000022";
+        other.Quantity = 2;
+        Check(BoxReportEditor.TryAdd(other, "D0000023", out BoxReport added, out string error), error);
+        Check(db.AddBoardToCompletedBox("1", added, "D0000021", "D0000023", "MCU23", "G0", "fw", "fw.hex"),
+            "A server box must count as already sent");
+        BoxReport addedCopy = db.LoadPendingBoxReports().Single(item => item.BoxNumber == 8);
+        Check(addedCopy.IsServerCopy && addedCopy.IsSynced && addedCopy.Quantity == 3 &&
+              addedCopy.SerialNumbersText == "D0000021-D0000023", "Box addition copy is wrong");
+
+        // Copies do not move this PC's box numbering and are never sent as new boxes.
+        var tracking = new BoxTrackingService();
+        tracking.Restore(new ProductionBoxState { BoxNumber = 2 });
+        tracking.LoadReports(db.LoadPendingBoxReports());
+        Check(tracking.CurrentBoxNumber == 2, "A server box copy changed the box numbering");
+
+        var requests = new List<string>();
+        var api = new ApiService("http://test.invalid/", new Handler(async request =>
+            requests.Add($"{request.Method} {request.RequestUri!.AbsolutePath}")));
+        await Task.Run(() => db.SyncPending(api));
+        Check(requests.SequenceEqual(new[]
+              {
+                  "PUT /api/device-registrations/D0000012", "PUT /api/device-registrations/D0000011",
+                  "POST /api/box-reports/add-board"
+              }),
+            "Unexpected requests: " + string.Join("; ", requests));
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_box_reports WHERE is_synced = 0") == 0,
+            "A server box copy was queued for the server");
     }
 
     private static async Task TestBoardReplacementCycle()

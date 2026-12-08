@@ -9,6 +9,11 @@
 
         public bool IsSynced { get; set; }
 
+        /// <summary>
+        /// Локальна копія коробки, закритої на іншому ПК (змінена тут заміною або додаванням плати).
+        /// </summary>
+        public bool IsServerCopy { get; set; }
+
         public int BoxNumber { get; set; }
 
         public int Quantity { get; set; }

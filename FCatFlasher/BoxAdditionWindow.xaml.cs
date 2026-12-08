@@ -13,7 +13,8 @@ namespace FCatFlasher
     public partial class BoxAdditionWindow : Window
     {
         private readonly LocalDatabaseService _database;
-        private readonly IReadOnlyList<BoxReport> _boxes;
+        private readonly List<BoxReport> _boxes;
+        private readonly Func<string, BoxReport?>? _findServerBox;
         private readonly string _currentFirmwarePath;
         private readonly Func<string, bool> _isSerialValid;
         private readonly Func<string, string> _normalizeSerial;
@@ -24,7 +25,7 @@ namespace FCatFlasher
 
         internal BoxAdditionWindow(LocalDatabaseService database, string currentFirmwarePath,
             Func<string, bool> isSerialValid, Func<string, string> normalizeSerial, string serialFormat,
-            int? boxNumber = null)
+            int? boxNumber = null, Func<string, BoxReport?>? findServerBox = null)
         {
             InitializeComponent();
             _database = database;
@@ -32,6 +33,9 @@ namespace FCatFlasher
             _isSerialValid = isSerialValid;
             _normalizeSerial = normalizeSerial;
             _serialFormat = serialFormat;
+            _findServerBox = findServerBox;
+            // Без зв'язку з сервером коробку з іншого ПК не знайти.
+            ServerSearchPanel.Visibility = findServerBox == null ? Visibility.Collapsed : Visibility.Visible;
             _boxes = database.LoadPendingBoxReports().Take(200).ToList();
             BoxesDataGrid.ItemsSource = _boxes;
             SerialLabel.Text = $"Серійний номер плати ({serialFormat})";
@@ -52,8 +56,11 @@ namespace FCatFlasher
 
         private void BoxNumberTextBox_TextChanged(object sender, TextChangedEventArgs e)
         {
+            // Номери коробок різних ПК можуть збігатися: вибрана в списку коробка з цим номером лишається.
             BoxReport? box = int.TryParse(BoxNumberTextBox.Text.Trim(), out int number)
-                ? _boxes.FirstOrDefault(item => item.BoxNumber == number)
+                ? SelectedBox is { } selected && selected.BoxNumber == number
+                    ? selected
+                    : _boxes.FirstOrDefault(item => item.BoxNumber == number)
                 : null;
             _selectingFromText = true;
             BoxesDataGrid.SelectedItem = box;
@@ -127,6 +134,53 @@ namespace FCatFlasher
                     StringComparison.OrdinalIgnoreCase)
                 : string.Equals(Path.GetFileName(path), _boxFirmware.Value.FileName,
                     StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Коробка, закрита на іншому ПК: шукаємо на сервері за будь-якою її платою. До локальної
+        /// бази вона потрапить разом із доданою платою (копія з новим складом).
+        /// </summary>
+        private async void FindServerBox_Click(object sender, RoutedEventArgs e)
+        {
+            string serial = _normalizeSerial(ServerBoxSerialTextBox.Text.Trim());
+            if (_findServerBox == null || serial.Length == 0)
+                return;
+
+            BoxReport? box = _boxes.FirstOrDefault(item => BoxReportEditor.Contains(item, serial));
+            if (box == null)
+            {
+                FindServerBoxButton.IsEnabled = false;
+                try
+                {
+                    box = await Task.Run(() => _findServerBox(serial));
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(this, $"Не вдалося звернутися до сервера: {ex.Message}", Title,
+                        MessageBoxButton.OK, MessageBoxImage.Warning);
+                    return;
+                }
+                finally
+                {
+                    FindServerBoxButton.IsEnabled = true;
+                }
+
+                if (box == null)
+                {
+                    MessageBox.Show(this, $"Плату {serial} не знайдено в жодній коробці на сервері.", Title,
+                        MessageBoxButton.OK, MessageBoxImage.Information);
+                    return;
+                }
+
+                box.LocalId = 0;
+                box.IsSynced = true;
+                _boxes.Insert(0, box);
+                BoxesDataGrid.ItemsSource = null;
+                BoxesDataGrid.ItemsSource = _boxes;
+            }
+
+            BoxesDataGrid.SelectedItem = box;
+            BoxesDataGrid.ScrollIntoView(box);
         }
 
         private void BrowseFirmware_Click(object sender, RoutedEventArgs e)

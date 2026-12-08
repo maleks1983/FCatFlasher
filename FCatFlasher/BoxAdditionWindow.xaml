@@ -19,6 +19,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
+        <StackPanel>
         <StackPanel Orientation="Horizontal">
             <TextBlock VerticalAlignment="Center" FontSize="15" FontWeight="SemiBold" Text="№ коробки" />
             <TextBox
@@ -35,6 +36,24 @@
                 VerticalAlignment="Center"
                 Foreground="Gray"
                 Text="Введіть номер або виберіть коробку в списку." />
+        </StackPanel>
+        <StackPanel x:Name="ServerSearchPanel" Margin="0,8,0,0" Orientation="Horizontal">
+            <TextBlock VerticalAlignment="Center" Text="Коробка з іншого ПК: серійник будь-якої її плати" />
+            <TextBox
+                x:Name="ServerBoxSerialTextBox"
+                Width="140"
+                Height="30"
+                Margin="10,0,0,0"
+                Padding="5"
+                VerticalContentAlignment="Center" />
+            <Button
+                x:Name="FindServerBoxButton"
+                Width="150"
+                Height="30"
+                Margin="10,0,0,0"
+                Click="FindServerBox_Click"
+                Content="Знайти на сервері" />
+        </StackPanel>
         </StackPanel>
 
         <DataGrid
