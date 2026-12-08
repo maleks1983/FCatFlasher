@@ -57,6 +57,7 @@ internal static class Program
                 await Test("registration failure stops without counting a board", TestRegistrationFailure);
                 await Test("firmware is checked against the server library before flashing", TestFirmwareLibraryGuard);
                 await Test("server 422 and 400 keep a registration queued, 400 without a serial takes it out", TestServerRejections);
+                await Test("only a valid serial locks the serial field during the test", TestSerialFieldLock);
                 await Test("start commands are blocked while firmware is being verified", TestStartDuringVerification);
                 await Test("background sync shows a server rejection until it succeeds", TestSyncRejectionWarning);
                 Console.WriteLine($"PASS: {_passed} regression checks");
@@ -840,6 +841,22 @@ internal static class Program
         await Task.Run(() => db.SyncPending(accepting));
         Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE is_synced = 1") == 2,
             "Queued registrations were not sent after the server accepted them");
+    }
+
+    private static async Task TestSerialFieldLock()
+    {
+        foreach (var (serial, enabled) in new[] { ("", true), ("D123", true), ("X1234567", true), ("D1234567", false) })
+        {
+            var (vm, _, _, _) = ViewModel();
+            Set(vm, "_workMode", Enum.Parse(Field(vm, "_workMode").FieldType, "Production"));
+            vm.ScannedSerial = serial;
+            Task run = (Task)Invoke(vm, "StartFullCycle")!;
+            await Until(() => vm.Status == "Testing");
+            Check(vm.IsSerialInputEnabled == enabled, $"Wrong serial field state during the test for '{serial}'");
+            await vm.StopAll();
+            await run;
+            await vm.ShutdownAsync();
+        }
     }
 
     private static async Task TestStartDuringVerification()

@@ -2113,7 +2113,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
         private async Task StartTest()
         {
             _cycleState = CycleState.Testing;
-            IsSerialInputEnabled = string.IsNullOrEmpty(ScannedSerial);
+            // Невалідний або недописаний номер оператор може виправити під час тесту.
+            IsSerialInputEnabled = !IsSerialReadyForCurrentMode(ScannedSerial);
 
             _diagnosticsParser.Reset();
             _diagnosticsCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
