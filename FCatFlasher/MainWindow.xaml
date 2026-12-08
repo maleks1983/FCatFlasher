@@ -37,6 +37,39 @@
             </Menu>
         </DockPanel>
 
+        <!--  Сервер не прийняв записи: видно до успішної синхронізації, повний текст у підказці  -->
+        <Border
+            DockPanel.Dock="Top"
+            Margin="10,6,10,0"
+            Padding="8,5"
+            Background="#FDECEA"
+            BorderBrush="#C62828"
+            BorderThickness="1"
+            ToolTip="{Binding SyncRejectionText}">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding SyncRejectionText}" Value="">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <StackPanel>
+                <TextBlock
+                    FontWeight="Bold"
+                    Foreground="#C62828"
+                    Text="Сервер не прийняв частину записів" />
+                <TextBlock
+                    MaxHeight="50"
+                    Foreground="#C62828"
+                    Text="{Binding SyncRejectionText}"
+                    TextTrimming="CharacterEllipsis"
+                    TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+
         <Grid Margin="10">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />

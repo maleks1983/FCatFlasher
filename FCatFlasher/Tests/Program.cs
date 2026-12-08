@@ -57,6 +57,8 @@ internal static class Program
                 await Test("registration failure stops without counting a board", TestRegistrationFailure);
                 await Test("firmware is checked against the server library before flashing", TestFirmwareLibraryGuard);
                 await Test("server 422 and 400 keep a registration queued, 400 without a serial takes it out", TestServerRejections);
+                await Test("start commands are blocked while firmware is being verified", TestStartDuringVerification);
+                await Test("background sync shows a server rejection until it succeeds", TestSyncRejectionWarning);
                 Console.WriteLine($"PASS: {_passed} regression checks");
             }
             catch (Exception ex)
@@ -833,6 +835,67 @@ internal static class Program
         await Task.Run(() => db.SyncPending(accepting));
         Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE is_synced = 1") == 2,
             "Queued registrations were not sent after the server accepted them");
+    }
+
+    private static async Task TestStartDuringVerification()
+    {
+        var (vm, _, _, _) = ViewModel();
+        ((CurrentUser)Field(vm, "_currentUser").GetValue(vm)!).IsOffline = false;
+        string checksum = FirmwareLibraryGuard.ComputeChecksum(vm.FirmwarePath);
+        int loads = 0;
+        using var gate = new SemaphoreSlim(0);
+        // Own cache path: the real library copy of this PC must stay untouched.
+        Set(vm, "_firmwareLibraryGuard", new FirmwareLibraryGuard(() =>
+        {
+            Interlocked.Increment(ref loads);
+            gate.Wait(TimeSpan.FromSeconds(10));
+            return [new FirmwareLibraryEntry(1, "fw", "production.hex", checksum)];
+        }, Path.Combine(TestRoot, Guid.NewGuid() + ".json")));
+
+        // Stop during the verification cancels the start.
+        vm.SingleFlashCommand.Execute(null);
+        await Until(() => Volatile.Read(ref loads) == 1);
+        Check(vm.IsBusy && !vm.SingleFlashCommand.CanExecute(null) && !vm.FlashCommand.CanExecute(null) &&
+              !vm.ReflashCommand.CanExecute(null), "Start commands stayed enabled during the verification");
+        await vm.StopAll();
+        gate.Release();
+        await Until(() => !vm.IsBusy);
+        await Task.Delay(50);
+        Check(!vm.IsBusy && vm.Status == "Stopped", "Stop during the verification did not cancel the start");
+
+        // A second start must not reset the flags of the first one.
+        vm.SingleFlashCommand.Execute(null);
+        await Until(() => Volatile.Read(ref loads) == 2);
+        vm.SingleFlashCommand.Execute(null);
+        gate.Release(2);
+        await Until(() => vm.Status == "Testing");
+        await Task.Delay(50);
+        Check(loads == 2 && (bool)Field(vm, "_singleProductionFlash").GetValue(vm)! &&
+              (bool)Field(vm, "_skipFlashRegistration").GetValue(vm)!,
+            "A double click turned a single flash into a production run");
+        await vm.StopAll();
+        await vm.ShutdownAsync();
+    }
+
+    private static async Task TestSyncRejectionWarning()
+    {
+        var (db, _) = Database();
+        db.AddPendingDeviceRegistration("1", "", "D7654321", "DEF", "STM32G0", "fw", "PRODUCTION");
+        HttpStatusCode status = HttpStatusCode.UnprocessableEntity;
+        var vm = new MainViewModel(
+            new ApiService("http://test.invalid/", new StatusHandler(_ => status)),
+            db, new CurrentUser { Id = "1", Username = "test" }, new FakeFirmware(), new FakeSerial());
+        Check(vm.SyncRejectionText == "", "Warning before any sync");
+        Invoke(vm, "ScheduleBackgroundSync");
+        await Until(() => vm.SyncRejectionText != "");
+        Check(vm.SyncRejectionText.Contains("D7654321") && vm.SyncRejectionText.Contains("HTTP 422"),
+            "Warning does not name the board and the reason: " + vm.SyncRejectionText);
+
+        status = HttpStatusCode.OK;
+        Invoke(vm, "ScheduleBackgroundSync");
+        await Until(() => vm.SyncRejectionText == "");
+        await Until(() => !(bool)Field(vm, "_backgroundSyncRunning").GetValue(vm)!);
+        await vm.ShutdownAsync();
     }
 
     private sealed class StatusHandler(Func<HttpRequestMessage, HttpStatusCode> status) : HttpMessageHandler

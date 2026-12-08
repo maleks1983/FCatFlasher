@@ -88,6 +88,8 @@ namespace FCatFlasher.ViewModels
         private bool _backgroundSyncRunning;
         private bool _backgroundSyncRequested;
         private bool _loadingData;
+        // «Стоп» натиснули, поки прошивка ще перевірялася за бібліотекою: цикл не запускаємо.
+        private bool _startCancelled;
         private bool _isClosed;
         private bool _initialized;
         private CancellationTokenSource? _serialEntryCts;
@@ -421,6 +423,7 @@ namespace FCatFlasher.ViewModels
                 TestReplacementCommand.RaiseCanExecuteChanged();
                 AddBoardToBoxCommand.RaiseCanExecuteChanged();
                 FlashCommand.RaiseCanExecuteChanged();
+                SingleFlashCommand.RaiseCanExecuteChanged();
                 ReflashCommand.RaiseCanExecuteChanged();
                 ReflashTestFirmwareCommand.RaiseCanExecuteChanged();
                 NewProductionBoxCommand?.RaiseCanExecuteChanged();
@@ -878,6 +881,26 @@ MainViewModelHelpers.ShowTestErrorDialog,
             window.ShowDialog();
         }
 
+        private string _syncRejectionText = string.Empty;
+
+        /// <summary>
+        /// Попередження, що сервер не прийняв записи (HTTP 422 або 400); порожнє після успішної
+        /// синхронізації. Це не модальне вікно: фонова синхронізація йде під час циклу, і сканер
+        /// серійників закрив би вікно та загубив номер.
+        /// </summary>
+        public string SyncRejectionText
+        {
+            get => _syncRejectionText;
+            private set
+            {
+                _syncRejectionText = value;
+                OnPropertyChanged();
+            }
+        }
+
+        private static bool IsServerRejection(string message) =>
+            message.Contains("HTTP 422") || message.Contains("HTTP 400");
+
         /// <summary>
         /// Синхронізує локально збережені реєстрації та коробки з API.
         /// </summary>
@@ -896,6 +919,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             try
             {
                 await Task.Run(() => _localDatabaseService.SyncPending(_apiService));
+                SyncRejectionText = string.Empty;
                 await RefreshApiDataAsync();
                 LoadLocalDataForCurrentTab();
                 Log += "=== SYNC: локальні дані синхронізовано з основною базою ===\n";
@@ -904,9 +928,12 @@ MainViewModelHelpers.ShowTestErrorDialog,
             {
                 LoadLocalDataForCurrentTab();
                 Log += "SYNC ERROR: " + ex.Message + "\n";
-                if (ex.Message.Contains("HTTP 422") || ex.Message.Contains("HTTP 400"))
+                if (IsServerRejection(ex.Message))
+                {
+                    SyncRejectionText = ex.Message;
                     MessageBox.Show(ex.Message, "Сервер не прийняв частину записів",
                         MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
             }
             finally
             {
@@ -943,6 +970,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 try
                 {
                     _localDatabaseService.SyncPending(_apiService);
+                    Application.Current.Dispatcher.BeginInvoke(() => SyncRejectionText = string.Empty);
                     IReadOnlyList<ReworkSummary>? globalReworks =
                         _apiService.LoadReworkSummaries(DateTime.Today);
                     Application.Current.Dispatcher.BeginInvoke(() =>
@@ -956,6 +984,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
                     Application.Current.Dispatcher.BeginInvoke(() =>
                     {
                         Log += "SYNC BACKGROUND ERROR: " + ex.Message + "\n";
+                        if (IsServerRejection(ex.Message))
+                            SyncRejectionText = ex.Message;
                     });
 
                     break;
@@ -2560,7 +2590,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
         public Task StopAll()
         {
             if (_loadingData)
+            {
+                _startCancelled = true;
                 return Task.CompletedTask;
+            }
             if (!_stopTask.IsCompleted)
                 return _stopTask;
             _stopTask = StopCoreAsync();
@@ -3069,6 +3102,26 @@ MainViewModelHelpers.ShowTestErrorDialog,
         /// </summary>
         private async Task<bool> VerifyFirmwareInLibrary(string title, params string[] firmwarePaths)
         {
+            // Перевірка чекає на сервер: на цей час кнопки запуску заблоковано, інакше другий
+            // запуск змінив би режим уже запущеного циклу.
+            if (IsBusy || _isClosed)
+                return false;
+            _startCancelled = false;
+            _loadingData = true;
+            IsBusy = true;
+            try
+            {
+                return await VerifyFirmwareInLibraryCore(title, firmwarePaths);
+            }
+            finally
+            {
+                _loadingData = false;
+                IsBusy = false;
+            }
+        }
+
+        private async Task<bool> VerifyFirmwareInLibraryCore(string title, string[] firmwarePaths)
+        {
             _verifiedFirmware.Clear();
             bool online = !_currentUser.IsOffline;
             foreach (string path in firmwarePaths
@@ -3078,6 +3131,13 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 FirmwareCheckResult result = await Task.Run(() => _firmwareLibraryGuard.Check(path, online));
                 if (_isClosed)
                     return false;
+                if (_startCancelled)
+                {
+                    _verifiedFirmware.Clear();
+                    Status = "Stopped";
+                    Log += "=== ЗУПИНЕНО ===\n";
+                    return false;
+                }
                 Log += (result.Allowed ? "FIRMWARE CHECK: " : "FIRMWARE CHECK ERROR: ") + result.Message + "\n";
                 if (!result.Allowed)
                 {
