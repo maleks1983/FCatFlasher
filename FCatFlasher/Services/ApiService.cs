@@ -212,24 +212,6 @@ namespace FCatFlasher.Services
             return Get<List<BoxReport>>("api/box-reports") ?? new List<BoxReport>();
         }
 
-/// <summary>
-/// Найновіша коробка на сервері, в якій лежить плата; null, якщо такої немає.
-/// Старий сервер без фільтра ?serial= повертає всі коробки: їх відбираємо тут.
-/// </summary>
-        public BoxReport? FindBoxReportOfSerial(string serialNumber)
-        {
-            string serial = serialNumber.Trim();
-            if (serial.Length == 0)
-                return null;
-
-            List<BoxReport> reports =
-                Get<List<BoxReport>>($"api/box-reports?serial={Uri.EscapeDataString(serial)}") ?? new();
-            return reports
-                .Where(report => report.SerialNumbersText != null && BoxReportEditor.Contains(report, serial))
-                .OrderByDescending(report => report.CreatedAt)
-                .FirstOrDefault();
-        }
-
         public IReadOnlyList<ReworkSummary>? LoadReworkSummaries(DateTime from)
         {
             string fromText = Uri.EscapeDataString(from.Date.ToString("O"));

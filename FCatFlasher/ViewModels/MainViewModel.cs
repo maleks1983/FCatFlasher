@@ -2863,14 +2863,11 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 return;
 
             string serialFormat = _boardType == BoardType.Fcat2 ? "V + 7 цифр" : "D + 7 цифр";
-            Func<string, BoxReport?>? findServerBox = _currentUser.IsOffline
-                ? null
-                : new Func<string, BoxReport?>(_apiService.FindBoxReportOfSerial);
             var window = new global::FCatFlasher.BoxAdditionWindow(
                 _localDatabaseService, FirmwarePath,
                 IsProductionSerialValid,
                 serial => _boardType == BoardType.Fcat2 ? NormalizeFcat2Serial(serial) : serial.Trim(),
-                serialFormat, boxNumber, findServerBox)
+                serialFormat, boxNumber)
             {
                 Owner = Application.Current.MainWindow
             };
@@ -2885,7 +2882,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
             BoxReport box = window.SelectedBox;
             _pendingBoxAddition = new PendingBoxAddition(box.LocalId, box.BoxNumber, box.FirmwareName,
-                window.FirmwarePath, window.Serial, box.LocalId > 0 ? null : box);
+                window.FirmwarePath, window.Serial);
             _boxAdditionSaved = false;
             _workMode = WorkMode.Production;
             _singleProductionFlash = true;
@@ -2915,7 +2912,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
         private void SaveBoxAddition(string firmwarePath)
         {
             PendingBoxAddition addition = _pendingBoxAddition!;
-            BoxReport? box = addition.ServerBox ?? _localDatabaseService.LoadPendingBoxReports()
+            BoxReport? box = _localDatabaseService.LoadPendingBoxReports()
                 .FirstOrDefault(item => item.LocalId == addition.BoxLocalId);
             if (box == null)
                 throw new RegistrationException($"Плату {addition.Serial} прошито, але не записано в коробку.",
@@ -2958,9 +2955,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 ScheduleBackgroundSync();
         }
 
-        /// <summary>ServerBox: коробка з сервера (закрита на іншому ПК), якої ще немає в локальній базі.</summary>
         private sealed record PendingBoxAddition(int BoxLocalId, int BoxNumber, string FirmwareName,
-            string FirmwarePath, string Serial, BoxReport? ServerBox = null);
+            string FirmwarePath, string Serial);
 
         /// <summary>
         /// "Заміна плати" (як у PCBTester): нова плата на стенді проходить UART-тест і виробничу
@@ -2997,19 +2993,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 List<BoxReport> localReports = _localDatabaseService.LoadPendingBoxReports().ToList();
                 source = localReports.FirstOrDefault(report => BoxReportEditor.Contains(report, window.OldSerial));
             }
-            BoxReport? serverBox = null;
-            if (source == null && !_currentUser.IsOffline)
+            if (source == null)
             {
-                string oldSerial = window.OldSerial;
-                try
-                {
-                    serverBox = _apiService.FindBoxReportOfSerial(oldSerial);
-                }
-                catch (Exception ex)
-                {
-                    Log += $"Не вдалося знайти коробку плати {oldSerial} на сервері: {ex.Message}\n";
-                }
-                source = serverBox;
+                source = _apiService.LoadBoxReports()
+                    .FirstOrDefault(report => BoxReportEditor.Contains(report, window.OldSerial));
             }
 
             if (source == null)
@@ -3025,12 +3012,12 @@ MainViewModelHelpers.ShowTestErrorDialog,
             if (!EnsureConnected())
                 return;
 
-            await RunBoardReplacement(window.OldSerial, window.NewSerial, serverBox);
+            await RunBoardReplacement(window.OldSerial, window.NewSerial);
         }
 
-        private async Task RunBoardReplacement(string oldSerial, string newSerial, BoxReport? serverBox = null)
+        private async Task RunBoardReplacement(string oldSerial, string newSerial)
         {
-            _pendingReplacement = new PendingReplacement(oldSerial, newSerial, serverBox);
+            _pendingReplacement = new PendingReplacement(oldSerial, newSerial);
             _workMode = WorkMode.Production;
             _singleProductionFlash = true;
             _measureBoardCycleTime = true;
@@ -3066,8 +3053,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             {
                 // Not on the UI thread: the database lock is held while a background sync is running.
                 box = await Task.Run(() => _localDatabaseService.ReplaceBoard(userId,
-                    replacement.OldSerial, replacement.NewSerial, mcuId, mcuName, firmwareName, firmwarePath,
-                    replacement.ServerBox));
+                    replacement.OldSerial, replacement.NewSerial, mcuId, mcuName, firmwareName, firmwarePath));
             }
             catch (Exception ex)
             {
@@ -3105,8 +3091,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 ScheduleBackgroundSync();
         }
 
-        /// <summary>ServerBox: коробка старої плати з сервера, якщо на цьому ПК її немає.</summary>
-        private sealed record PendingReplacement(string OldSerial, string NewSerial, BoxReport? ServerBox = null);
+        private sealed record PendingReplacement(string OldSerial, string NewSerial);
 
         /// <summary>
         /// Перед запуском звіряє SHA-256 файлів прошивки з бібліотекою на сервері (без зв'язку —
