@@ -678,12 +678,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 () => !IsBusy
             );
 
+            // Без реєстрації на сервері: тут пробують нові прошивки, яких ще немає в бібліотеці.
             SingleFlashCommand = new RelayCommand(
                 async () =>
                 {
-                    if (!await VerifyFirmwareInLibrary("Виробнича прошивка", FirmwarePath))
-                        return;
-
                     if (!EnsureConnected())
                         return;
 
@@ -731,12 +729,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 () => !IsBusy
             );
 
+            // Без реєстрації на сервері, тому, як і одинична прошивка, без перевірки за бібліотекою.
             ReflashTestFirmwareCommand = new RelayCommand(
                 async () =>
                 {
-                    if (!await VerifyFirmwareInLibrary("Перепрошивка", C0FirmwarePath, G0FirmwarePath))
-                        return;
-
                     if (!EnsureConnected())
                         return;
 
@@ -2234,7 +2230,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 ProgressValue = 90;
                 Log += "Прошивка...\n";
 
-                EnsureFirmwareUnchanged(ProductionFirmwarePath);
+                await EnsureFirmwareVerified(ProductionFirmwarePath);
 
                 string boardValidation = FirmwareCompatibility.ValidateBoard(_boardType.DisplayName(), ProductionFirmwarePath);
                 if (!string.IsNullOrEmpty(boardValidation))
@@ -2328,7 +2324,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 Log += "Прошивка...\n";
                 ClearSerialInputAfterFlashStart();
 
-                EnsureFirmwareUnchanged(firmwareToFlash);
+                await EnsureFirmwareVerified(firmwareToFlash);
 
                 string validationError = FirmwareCompatibility.Validate(_currentDeviceType, firmwareToFlash);
                 if (string.IsNullOrEmpty(validationError))
@@ -3155,18 +3151,30 @@ MainViewModelHelpers.ShowTestErrorDialog,
         }
 
         /// <summary>
-        /// Перед кожною платою: файл прошивки той самий, що перевірили за бібліотекою на старті.
-        /// Без перевірки на старті (службові виклики циклу) нічого не робить.
+        /// Перед кожною платою: файл прошивки той самий, що перевірили за бібліотекою. Інший файл,
+        /// вибраний уже під час циклу, перевіряється за бібліотекою тут.
+        /// Без реєстрації плати (пробні прошивки) або без перевірки на старті (службові виклики
+        /// циклу) нічого не робить.
         /// </summary>
-        private void EnsureFirmwareUnchanged(string firmwarePath)
+        private async Task EnsureFirmwareVerified(string firmwarePath)
         {
-            if (_verifiedFirmware.Count == 0 || string.IsNullOrWhiteSpace(firmwarePath))
+            if (_skipFlashRegistration || _verifiedFirmware.Count == 0 || string.IsNullOrWhiteSpace(firmwarePath))
                 return;
 
             string fileName = System.IO.Path.GetFileName(firmwarePath);
-            if (!_verifiedFirmware.TryGetValue(System.IO.Path.GetFullPath(firmwarePath), out string? expected))
-                throw new FirmwareNotVerifiedException(
-                    $"Прошивку «{fileName}» не перевірено за бібліотекою. Цикл зупинено; запустіть його знову.");
+            string fullPath = System.IO.Path.GetFullPath(firmwarePath);
+            if (!_verifiedFirmware.TryGetValue(fullPath, out string? expected))
+            {
+                bool online = !_currentUser.IsOffline;
+                FirmwareCheckResult result = await Task.Run(() => _firmwareLibraryGuard.Check(firmwarePath, online));
+                RunToken.ThrowIfCancellationRequested();
+                if (!result.Allowed)
+                    throw new FirmwareNotVerifiedException(result.Message + "\nЦикл зупинено.");
+
+                Log += "FIRMWARE CHECK: " + result.Message + "\n";
+                expected = result.Checksum;
+                _verifiedFirmware[fullPath] = expected;
+            }
 
             string actual = System.IO.File.Exists(firmwarePath)
                 ? FirmwareLibraryGuard.ComputeChecksum(firmwarePath)

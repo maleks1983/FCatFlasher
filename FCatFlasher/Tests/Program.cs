@@ -58,6 +58,10 @@ internal static class Program
                 await Test("firmware is checked against the server library before flashing", TestFirmwareLibraryGuard);
                 await Test("server 422 and 400 keep a registration queued, 400 without a serial takes it out", TestServerRejections);
                 await Test("only a valid serial locks the serial field during the test", TestSerialFieldLock);
+                await Test("firmware selected during a cycle is checked and flashed", () => TestFirmwareChangedDuringCycle(true));
+                await Test("unknown firmware selected during a cycle is not flashed", () => TestFirmwareChangedDuringCycle(false));
+                await Test("single flash does not need the firmware library", () => TestTrialFlashWithoutLibrary(false));
+                await Test("test reflash does not need the firmware library", () => TestTrialFlashWithoutLibrary(true));
                 await Test("start commands are blocked while firmware is being verified", TestStartDuringVerification);
                 await Test("background sync shows a server rejection until it succeeds", TestSyncRejectionWarning);
                 Console.WriteLine($"PASS: {_passed} regression checks");
@@ -843,6 +847,41 @@ internal static class Program
             "Queued registrations were not sent after the server accepted them");
     }
 
+    private static async Task TestFirmwareChangedDuringCycle(bool inLibrary)
+    {
+        var (vm, firmware, _, _) = ViewModel();
+        ((CurrentUser)Field(vm, "_currentUser").GetValue(vm)!).IsOffline = false;
+        string other = Path.Combine(Path.GetDirectoryName(vm.G0FirmwarePath)!, "other.hex");
+        File.WriteAllText(other, "other firmware");
+        var library = new List<FirmwareLibraryEntry>
+        {
+            new(1, "fw", "production.hex", FirmwareLibraryGuard.ComputeChecksum(vm.G0FirmwarePath))
+        };
+        if (inLibrary)
+            library.Add(new(2, "other", "other.hex", FirmwareLibraryGuard.ComputeChecksum(other)));
+        Set(vm, "_firmwareLibraryGuard", new FirmwareLibraryGuard(() => library,
+            Path.Combine(TestRoot, Guid.NewGuid() + ".json")));
+        vm.C0FirmwarePath = "";
+
+        // The same steps as ReflashCommand, without its order dialog.
+        Check(await (Task<bool>)Invoke(vm, "VerifyFirmwareInLibrary", "test", new[] { vm.G0FirmwarePath })!,
+            "Library firmware was rejected at the start");
+        Set(vm, "_workMode", Enum.Parse(Field(vm, "_workMode").FieldType, "Reflash"));
+        Task run = (Task)Invoke(vm, "StartFullCycle")!;
+        await Until(() => vm.Status == "Testing");
+        vm.G0FirmwarePath = other;
+        EmitReport(vm);
+        await Until(() => Field(vm, "_cycleState").GetValue(vm)!.ToString() == "WaitingSerial");
+        vm.ScannedSerial = "D1234567";
+        await Until(() => firmware.ProductionWrites > 0 || !vm.IsBusy);
+        Check(firmware.ProductionWrites == (inLibrary ? 1 : 0), "Wrong flash decision: " + vm.Log);
+        if (!inLibrary)
+            Check(vm.Status == "Firmware error" && vm.Log.Contains("немає в бібліотеці"), "The reason is not explained: " + vm.Log);
+        await vm.StopAll();
+        await run;
+        await vm.ShutdownAsync();
+    }
+
     private static async Task TestSerialFieldLock()
     {
         foreach (var (serial, enabled) in new[] { ("", true), ("D123", true), ("X1234567", true), ("D1234567", false) })
@@ -874,28 +913,50 @@ internal static class Program
             return [new FirmwareLibraryEntry(1, "fw", "production.hex", checksum)];
         }, Path.Combine(TestRoot, Guid.NewGuid() + ".json")));
 
+        Task<bool> Verify() => (Task<bool>)Invoke(vm, "VerifyFirmwareInLibrary", "test", new[] { vm.FirmwarePath })!;
+
         // Stop during the verification cancels the start.
-        vm.SingleFlashCommand.Execute(null);
+        Task<bool> stopped = Verify();
         await Until(() => Volatile.Read(ref loads) == 1);
         Check(vm.IsBusy && !vm.SingleFlashCommand.CanExecute(null) && !vm.FlashCommand.CanExecute(null) &&
               !vm.ReflashCommand.CanExecute(null), "Start commands stayed enabled during the verification");
         await vm.StopAll();
         gate.Release();
-        await Until(() => !vm.IsBusy);
-        await Task.Delay(50);
-        Check(!vm.IsBusy && vm.Status == "Stopped", "Stop during the verification did not cancel the start");
+        Check(!await stopped && !vm.IsBusy && vm.Status == "Stopped",
+            "Stop during the verification did not cancel the start");
 
-        // A second start must not reset the flags of the first one.
-        vm.SingleFlashCommand.Execute(null);
+        // A second start during the verification is refused, the first one goes on.
+        Task<bool> first = Verify();
         await Until(() => Volatile.Read(ref loads) == 2);
-        vm.SingleFlashCommand.Execute(null);
-        gate.Release(2);
-        await Until(() => vm.Status == "Testing");
-        await Task.Delay(50);
-        Check(loads == 2 && (bool)Field(vm, "_singleProductionFlash").GetValue(vm)! &&
-              (bool)Field(vm, "_skipFlashRegistration").GetValue(vm)!,
-            "A double click turned a single flash into a production run");
+        Check(!await Verify(), "A second start was accepted during the verification");
+        gate.Release();
+        Check(await first && loads == 2 && !vm.IsBusy, "The first start was lost");
+        await vm.ShutdownAsync();
+    }
+
+    private static async Task TestTrialFlashWithoutLibrary(bool reflash)
+    {
+        var (vm, firmware, _, path) = ViewModel();
+        ((CurrentUser)Field(vm, "_currentUser").GetValue(vm)!).IsOffline = false;
+        int loads = 0;
+        Set(vm, "_firmwareLibraryGuard", new FirmwareLibraryGuard(() =>
+        {
+            Interlocked.Increment(ref loads);
+            return [];
+        }, Path.Combine(TestRoot, Guid.NewGuid() + ".json")));
+        // Left over from an earlier production run with another file.
+        ((Dictionary<string, string>)Field(vm, "_verifiedFirmware").GetValue(vm)!)[Path.Combine(TestRoot, "old.hex")] = "00";
+
+        (reflash ? vm.ReflashTestFirmwareCommand : vm.SingleFlashCommand).Execute(null);
+        if (!reflash)
+        {
+            await Until(() => vm.Status == "Testing");
+            EmitReport(vm);
+        }
+        await Until(() => firmware.ProductionWrites > 0 || !vm.IsBusy);
+        Check(firmware.ProductionWrites == 1 && loads == 0, "A trial firmware was checked or not flashed: " + vm.Log);
         await vm.StopAll();
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations") == 0, "A trial flash was registered");
         await vm.ShutdownAsync();
     }
 
