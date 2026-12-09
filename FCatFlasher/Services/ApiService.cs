@@ -14,11 +14,24 @@ namespace FCatFlasher.Services
 /// </summary>
     internal class ApiService(string baseUrl, HttpMessageHandler? handler = null)
     {
-        private readonly HttpClient _httpClient = new(handler ?? new HttpClientHandler())
+        /// <summary>
+        /// Формат записів, який розуміє ця версія (2 = записи з clientRecordId і createdAt).
+        /// Сервер може відмовити (HTTP 426) старішим станціям, коли формат зміниться.
+        /// </summary>
+        internal const int StationProtocol = 2;
+
+        private readonly HttpClient _httpClient = CreateClient(handler, baseUrl);
+
+        private static HttpClient CreateClient(HttpMessageHandler? handler, string baseUrl)
         {
-            BaseAddress = new Uri(NormalizeBaseUrl(baseUrl)),
-            Timeout = TimeSpan.FromSeconds(10)
-        };
+            var client = new HttpClient(handler ?? new HttpClientHandler())
+            {
+                BaseAddress = new Uri(NormalizeBaseUrl(baseUrl)),
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+            client.DefaultRequestHeaders.Add("X-Station-Protocol", StationProtocol.ToString());
+            return client;
+        }
 
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
