@@ -39,11 +39,13 @@
             </Grid>
         </Border>
 
+        <!--  The comment is the main thing the operator must not miss: bold, large, on a bright panel.  -->
         <Border x:Name="CommentPanel" Grid.Row="2" Margin="0,0,0,12" Padding="14,10" CornerRadius="4"
-                Background="#FFF4CC" BorderBrush="#E0A800" BorderThickness="2" Visibility="Collapsed">
+                Background="#FFE680" BorderBrush="#D98E00" BorderThickness="3" Visibility="Collapsed">
             <StackPanel>
-                <TextBlock FontWeight="Bold" Text="Коментар" />
-                <TextBlock x:Name="CommentText" Margin="0,4,0,0" FontSize="16" TextWrapping="Wrap" />
+                <TextBlock FontSize="16" FontWeight="Bold" Foreground="#7A4A00" Text="КОМЕНТАР" />
+                <TextBlock x:Name="CommentText" Margin="0,4,0,0" FontSize="22" FontWeight="Bold"
+                           Foreground="#1A1A1A" TextWrapping="Wrap" />
             </StackPanel>
         </Border>
 
