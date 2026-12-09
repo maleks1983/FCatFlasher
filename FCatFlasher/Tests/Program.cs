@@ -58,6 +58,7 @@ internal static class Program
                 await Test("registration failure stops without counting a board", TestRegistrationFailure);
                 await Test("firmware is checked against the server library before flashing", TestFirmwareLibraryGuard);
                 await Test("server 422 and 400 keep a registration queued, 400 without a serial takes it out", TestServerRejections);
+                await Test("a resent record keeps its id and the time it was made", TestRecordIdAndTime);
                 await Test("only a valid serial locks the serial field during the test", TestSerialFieldLock);
                 await Test("firmware selected during a cycle is checked and flashed", () => TestFirmwareChangedDuringCycle(true));
                 await Test("unknown firmware selected during a cycle is not flashed", () => TestFirmwareChangedDuringCycle(false));
@@ -893,6 +894,50 @@ internal static class Program
         await Task.Run(() => db.SyncPending(accepting));
         Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE is_synced = 1") == 2,
             "Queued registrations were not sent after the server accepted them");
+    }
+
+    private static async Task TestRecordIdAndTime()
+    {
+        var (db, path) = Database();
+        db.AddPendingDeviceRegistration("1", "", "D1234567", "ABC", "STM32G0", "fw", "PRODUCTION");
+        db.AddPendingBoxReport("1", new BoxReport
+        {
+            BoxNumber = 7, Quantity = 1, FirmwareName = "fw", SerialNumbersText = "D1234567",
+            FirstSerial = "D1234567", LastSerial = "D1234567"
+        });
+        // Made yesterday at 10:00 while the PC was offline.
+        long yesterday = DateTime.Today.AddDays(-1).AddHours(10).Ticks;
+        Sql(path, $"UPDATE pending_device_registrations SET created_at_ticks = {yesterday}");
+        Sql(path, $"UPDATE pending_box_reports SET created_at_ticks = {yesterday}");
+
+        // The server saves the records, but the answer is lost: the records stay queued.
+        var first = new List<string>();
+        var lost = new ApiService("http://test.invalid/", new StatusHandler(request =>
+        {
+            first.Add(request.Content!.ReadAsStringAsync().Result);
+            return HttpStatusCode.GatewayTimeout;
+        }));
+        try { await Task.Run(() => db.SyncPending(lost)); }
+        catch (InvalidOperationException) { }
+
+        var second = new List<string>();
+        var api = new ApiService("http://test.invalid/", new Handler(async request =>
+            second.Add(await request.Content!.ReadAsStringAsync())));
+        await Task.Run(() => db.SyncPending(api));
+
+        static string Field(string json, string name) =>
+            System.Text.Json.JsonDocument.Parse(json).RootElement.GetProperty(name).GetString() ?? "";
+
+        Check(first.Count == 2 && second.Count == 2, $"Unexpected requests: {first.Count}, {second.Count}");
+        for (int i = 0; i < 2; i++)
+        {
+            string id = Field(first[i], "clientRecordId");
+            Check(id.StartsWith(db.InstallId + ":") && Field(second[i], "clientRecordId") == id,
+                "A resent record got another id: " + first[i] + " / " + second[i]);
+            Check(DateTimeOffset.Parse(Field(second[i], "createdAt")) == new DateTimeOffset(new DateTime(yesterday, DateTimeKind.Local)),
+                "The record was sent without the time it was made: " + second[i]);
+        }
+        Check(Field(first[0], "clientRecordId") != Field(first[1], "clientRecordId"), "Two records share an id");
     }
 
     private static async Task TestFirmwareChangedDuringCycle(bool inLibrary)

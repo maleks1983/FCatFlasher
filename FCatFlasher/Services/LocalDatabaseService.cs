@@ -1330,7 +1330,7 @@ namespace FCatFlasher.Services
             var pending = new List<(int Id, string UserId, string SerialNumber, string McuId,
                 string McuName, string FirmwareName, string FirmwarePath,
                 string FirmwareChecksumSha256, string RegistrationType, long Revision,
-                string Operation, int BoxNumber, string BoxSerial, string OldSerial)>();
+                string Operation, int BoxNumber, string BoxSerial, string OldSerial, long CreatedAtTicks)>();
 
             using var connection = OpenConnection();
             using var selectCommand = connection.CreateCommand();
@@ -1345,7 +1345,7 @@ namespace FCatFlasher.Services
                        CASE WHEN q THEN queued_firmware_path ELSE firmware_path END,
                        CASE WHEN q THEN queued_firmware_checksum_sha256 ELSE firmware_checksum_sha256 END,
                        registration_type, revision,
-                       operation, box_number, box_serial, old_serial_number
+                       operation, box_number, box_serial, old_serial_number, created_at_ticks
                 FROM (SELECT *, queued_serial_number <> '' AS q FROM pending_device_registrations)
                 WHERE is_synced = 0
                 ORDER BY id;
@@ -1370,7 +1370,8 @@ namespace FCatFlasher.Services
                         reader.GetString(10),
                         reader.GetInt32(11),
                         reader.GetString(12),
-                        reader.GetString(13)));
+                        reader.GetString(13),
+                        reader.GetInt64(14)));
                 }
             }
 
@@ -1388,7 +1389,8 @@ namespace FCatFlasher.Services
                             item.FirmwareName,
                             item.FirmwarePath,
                             item.FirmwareChecksumSha256,
-                            item.RegistrationType);
+                            item.RegistrationType,
+                            ClientRecordId("D", item.Id, item.Revision));
                     else if (item.Operation == "BOX_ADD")
                         apiService.AddBoardToBox(
                             item.UserId,
@@ -1399,7 +1401,8 @@ namespace FCatFlasher.Services
                             item.McuName,
                             item.FirmwareName,
                             item.FirmwarePath,
-                            item.FirmwareChecksumSha256);
+                            item.FirmwareChecksumSha256,
+                            StationTime(item.CreatedAtTicks));
                     else
                         apiService.AddDeviceRegistration(
                             item.UserId,
@@ -1409,7 +1412,9 @@ namespace FCatFlasher.Services
                             item.FirmwareName,
                             item.FirmwarePath,
                             item.FirmwareChecksumSha256,
-                            item.RegistrationType);
+                            item.RegistrationType,
+                            ClientRecordId("D", item.Id, item.Revision),
+                            StationTime(item.CreatedAtTicks));
 
                     MarkSynced("pending_device_registrations", item.Id, item.Revision);
                 }
@@ -1428,14 +1433,16 @@ namespace FCatFlasher.Services
         private void SyncPendingBoxes(ApiService apiService, List<string> errors)
         {
             var pending = new List<(int Id, string UserId, int BoxNumber, int Quantity,
-                string FirmwareName, string SerialNumbers, string FirstSerial, string LastSerial, long Revision)>();
+                string FirmwareName, string SerialNumbers, string FirstSerial, string LastSerial, long Revision,
+                long CreatedAtTicks)>();
 
             using var connection = OpenConnection();
             using var selectCommand = connection.CreateCommand();
 
             selectCommand.CommandText =
                 """
-                SELECT id, user_id, box_number, quantity, firmware_name, serial_numbers, first_serial, last_serial, revision
+                SELECT id, user_id, box_number, quantity, firmware_name, serial_numbers, first_serial, last_serial, revision,
+                       created_at_ticks
                 FROM pending_box_reports
                 WHERE is_synced = 0
                 ORDER BY id;
@@ -1455,7 +1462,8 @@ namespace FCatFlasher.Services
                         reader.GetString(5),
                         reader.GetString(6),
                         reader.GetString(7),
-                        reader.GetInt64(8)));
+                        reader.GetInt64(8),
+                        reader.GetInt64(9)));
                 }
             }
 
@@ -1473,7 +1481,9 @@ namespace FCatFlasher.Services
                             SerialNumbersText = item.SerialNumbers,
                             FirstSerial = item.FirstSerial,
                             LastSerial = item.LastSerial
-                        });
+                        },
+                        ClientRecordId("B", item.Id, item.Revision),
+                        StationTime(item.CreatedAtTicks));
 
                     MarkSynced("pending_box_reports", item.Id, item.Revision);
                 }
@@ -1491,7 +1501,7 @@ namespace FCatFlasher.Services
         {
             var pending = new List<(int Id, string UserId, string OrderId, string SerialNumber,
                 string ProductName, string FirmwareName, string FirmwarePath, string FirmwareChecksumSha256,
-                string McuId, string McuName, string Result, long Revision)>();
+                string McuId, string McuName, string Result, long Revision, long CreatedAtTicks)>();
 
             using var connection = OpenConnection();
             using var selectCommand = connection.CreateCommand();
@@ -1499,7 +1509,7 @@ namespace FCatFlasher.Services
             selectCommand.CommandText =
                 """
                 SELECT id, user_id, order_id, serial_number, product_name, firmware_name, firmware_path,
-                       firmware_checksum_sha256, mcu_id, mcu_name, result, revision
+                       firmware_checksum_sha256, mcu_id, mcu_name, result, revision, created_at_ticks
                 FROM pending_rework_registrations
                 WHERE is_synced = 0
                 ORDER BY id;
@@ -1522,7 +1532,8 @@ namespace FCatFlasher.Services
                         reader.GetString(8),
                         reader.GetString(9),
                         reader.GetString(10),
-                        reader.GetInt64(11)));
+                        reader.GetInt64(11),
+                        reader.GetInt64(12)));
                 }
             }
 
@@ -1540,7 +1551,9 @@ namespace FCatFlasher.Services
                         item.FirmwareChecksumSha256,
                         item.McuId,
                         item.McuName,
-                        item.Result);
+                        item.Result,
+                        ClientRecordId("R", item.Id, item.Revision),
+                        StationTime(item.CreatedAtTicks));
 
                     MarkSynced("pending_rework_registrations", item.Id, item.Revision);
                 }
@@ -1550,6 +1563,46 @@ namespace FCatFlasher.Services
                         MarkRejected("pending_rework_registrations", item.Id, item.Revision, ex.Message);
                     errors.Add($"Rework #{item.Id} ({item.SerialNumber}): {ex.Message}{ServerRejection.QueueOutcome(ex, item.SerialNumber)}");
                 }
+            }
+        }
+
+/// <summary>
+/// Ідентифікатор запису для сервера: цей ПК, таблиця, рядок і його ревізія. Повтор того самого
+/// запису (відповідь загубилася) сервер упізнає і не запише вдруге; змінений рядок (нова ревізія)
+/// піде як новий запис, як і раніше.
+/// </summary>
+        private string ClientRecordId(string table, int id, long revision) =>
+            $"{InstallId}:{table}:{id}:{revision}";
+
+/// <summary>
+/// Час, коли запис зроблено на цьому ПК, з часовим поясом (ISO-8601): офлайн-черга
+/// потрапляє на сервері в той день і зміну, коли плату прошили.
+/// </summary>
+        internal static string StationTime(long ticks) =>
+            new DateTimeOffset(new DateTime(ticks, DateTimeKind.Local)).ToString("O");
+
+        private string? _installId;
+
+/// <summary>
+/// Постійний ідентифікатор цієї локальної бази (створюється один раз).
+/// </summary>
+        internal string InstallId
+        {
+            get
+            {
+                if (_installId != null)
+                    return _installId;
+                using var connection = OpenConnection();
+                using var command = connection.CreateCommand();
+                command.CommandText =
+                    """
+                    CREATE TABLE IF NOT EXISTS station_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                    INSERT OR IGNORE INTO station_meta (key, value) VALUES ('install_id', $id);
+                    SELECT value FROM station_meta WHERE key = 'install_id';
+                    """;
+                command.Parameters.AddWithValue("$id", Guid.NewGuid().ToString("N"));
+                _installId = (string)command.ExecuteScalar()!;
+                return _installId;
             }
         }
 
