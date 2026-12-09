@@ -1095,8 +1095,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 return false;
             }
 
-            var window = new OrderIdWindow(orders, ReworkOrderId, ReworkFirmwareName,
-                _apiService.DownloadCaseView, _apiService.AbsoluteUrl)
+            var window = new OrderIdWindow(orders, ReworkOrderId, ReworkFirmwareName)
             {
                 Owner = Application.Current.MainWindow
             };
@@ -1107,7 +1106,6 @@ MainViewModelHelpers.ShowTestErrorDialog,
             _boardType = window.BoardType;
             _diagnosticsParser.BoardType = _boardType.DisplayName();
             _testFirmwareService.BoardType = _boardType;
-            Log += $"=== BOARD: {_boardType.DisplayName()} ===\n";
 
             ReworkTaskId = window.BoxId ?? window.TaskId;
             ReworkOrderId = window.OrderId;
