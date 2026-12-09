@@ -2712,7 +2712,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
         private async Task RefreshApiDataAsync()
         {
             var snapshot = await Task.Run(() => (
-                Boxes: _apiService.LoadBoxReports(),
+                Boxes: _apiService.LoadLastBoxReports(),
                 Reworks: _apiService.LoadReworkSummaries(DateTime.Today),
                 Tested: _apiService.CountDeviceRegistrationsFrom(DateTime.Today, TestRegistrationType),
                 Flashed: _apiService.CountDeviceRegistrationsFrom(DateTime.Today, ProductionRegistrationType),
@@ -2995,7 +2995,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             }
             if (source == null)
             {
-                source = _apiService.LoadBoxReports()
+                source = _apiService.LoadBoxReportsContaining(window.OldSerial)
                     .FirstOrDefault(report => BoxReportEditor.Contains(report, window.OldSerial));
             }
 

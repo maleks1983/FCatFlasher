@@ -14,11 +14,24 @@ namespace FCatFlasher.Services
 /// </summary>
     internal class ApiService(string baseUrl, HttpMessageHandler? handler = null)
     {
-        private readonly HttpClient _httpClient = new(handler ?? new HttpClientHandler())
+        /// <summary>
+        /// Формат записів, який розуміє ця версія (2 = записи з clientRecordId і createdAt).
+        /// Сервер може відмовити (HTTP 426) старішим станціям, коли формат зміниться.
+        /// </summary>
+        internal const int StationProtocol = 2;
+
+        private readonly HttpClient _httpClient = CreateClient(handler, baseUrl);
+
+        private static HttpClient CreateClient(HttpMessageHandler? handler, string baseUrl)
         {
-            BaseAddress = new Uri(NormalizeBaseUrl(baseUrl)),
-            Timeout = TimeSpan.FromSeconds(10)
-        };
+            var client = new HttpClient(handler ?? new HttpClientHandler())
+            {
+                BaseAddress = new Uri(NormalizeBaseUrl(baseUrl)),
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+            client.DefaultRequestHeaders.Add("X-Station-Protocol", StationProtocol.ToString());
+            return client;
+        }
 
         private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -65,7 +78,9 @@ namespace FCatFlasher.Services
             string firmwareName,
             string firmwarePath,
             string firmwareChecksumSha256,
-            string registrationType)
+            string registrationType,
+            string clientRecordId = "",
+            string createdAt = "")
         {
             Post(
                 "api/device-registrations",
@@ -79,7 +94,9 @@ namespace FCatFlasher.Services
                     firmwarePath,
                     firmwareChecksumSha256,
                     registrationType,
-                    Environment.MachineName));
+                    Environment.MachineName,
+                    clientRecordId,
+                    createdAt));
         }
 
 /// <summary>
@@ -95,7 +112,8 @@ namespace FCatFlasher.Services
             string firmwareName,
             string firmwarePath,
             string firmwareChecksumSha256,
-            string registrationType)
+            string registrationType,
+            string clientRecordId = "")
         {
             Put(
                 $"api/device-registrations/{Uri.EscapeDataString(oldSerialNumber)}",
@@ -109,13 +127,15 @@ namespace FCatFlasher.Services
                     firmwarePath,
                     firmwareChecksumSha256,
                     registrationType,
-                    Environment.MachineName));
+                    Environment.MachineName,
+                    clientRecordId,
+                    ""));
         }
 
 /// <summary>
 /// Надсилає звіт заповненої виробничої коробки.
 /// </summary>
-        public void AddBoxReport(string userId, BoxReport report)
+        public void AddBoxReport(string userId, BoxReport report, string clientRecordId = "", string createdAt = "")
         {
             Post(
                 "api/box-reports",
@@ -128,7 +148,9 @@ namespace FCatFlasher.Services
                     report.SerialNumbersText,
                     report.FirstSerial,
                     report.LastSerial,
-                    Environment.MachineName));
+                    Environment.MachineName,
+                    clientRecordId,
+                    createdAt));
         }
 
 /// <summary>
@@ -145,7 +167,8 @@ namespace FCatFlasher.Services
             string mcuName,
             string firmwareName,
             string firmwarePath,
-            string firmwareChecksumSha256)
+            string firmwareChecksumSha256,
+            string createdAt = "")
         {
             try
             {
@@ -162,13 +185,14 @@ namespace FCatFlasher.Services
                         firmwareName,
                         firmwarePath,
                         firmwareChecksumSha256,
-                        Environment.MachineName));
+                        Environment.MachineName,
+                        createdAt));
             }
             catch (HttpRequestException ex) when (
                 ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.MethodNotAllowed)
             {
                 AddDeviceRegistration(userId, serialNumber, mcuId, mcuName, firmwareName,
-                    firmwarePath, firmwareChecksumSha256, "PRODUCTION");
+                    firmwarePath, firmwareChecksumSha256, "PRODUCTION", createdAt: createdAt);
             }
         }
 
@@ -185,7 +209,9 @@ namespace FCatFlasher.Services
             string firmwareChecksumSha256,
             string mcuId,
             string mcuName,
-            string result)
+            string result,
+            string clientRecordId = "",
+            string createdAt = "")
         {
             Post(
                 "api/rework-registrations",
@@ -201,7 +227,9 @@ namespace FCatFlasher.Services
                     mcuId,
                     mcuName,
                     Environment.MachineName,
-                    result));
+                    result,
+                    clientRecordId,
+                    createdAt));
         }
 
 /// <summary>
@@ -210,6 +238,23 @@ namespace FCatFlasher.Services
         public IReadOnlyList<BoxReport> LoadBoxReports()
         {
             return Get<List<BoxReport>>("api/box-reports") ?? new List<BoxReport>();
+        }
+
+/// <summary>
+/// Коробки з найбільшими номерами: станції потрібен лише останній номер, а не всі коробки.
+/// Старий сервер параметр не знає і віддає всі коробки, що теж працює.
+/// </summary>
+        public IReadOnlyList<BoxReport> LoadLastBoxReports(int count = 1)
+        {
+            return Get<List<BoxReport>>($"api/box-reports?last={count}") ?? new List<BoxReport>();
+        }
+
+/// <summary>
+/// Коробки, в яких є ця плата (сервер шукає сам, без завантаження всіх коробок).
+/// </summary>
+        public IReadOnlyList<BoxReport> LoadBoxReportsContaining(string serial)
+        {
+            return Get<List<BoxReport>>($"api/box-reports?serial={Uri.EscapeDataString(serial)}") ?? new List<BoxReport>();
         }
 
         public IReadOnlyList<ReworkSummary>? LoadReworkSummaries(DateTime from)
@@ -540,7 +585,9 @@ namespace FCatFlasher.Services
             string FirmwarePath,
             string FirmwareChecksumSha256,
             string RegistrationType,
-            string StationName);
+            string StationName,
+            string ClientRecordId,
+            string CreatedAt);
 
         private sealed record BoxReportRequest(
             string UserId,
@@ -551,7 +598,9 @@ namespace FCatFlasher.Services
             string SerialNumbersText,
             string FirstSerial,
             string LastSerial,
-            string StationName);
+            string StationName,
+            string ClientRecordId,
+            string CreatedAt);
 
         private sealed record BoxBoardAdditionRequest(
             string UserId,
@@ -564,7 +613,8 @@ namespace FCatFlasher.Services
             string FirmwareName,
             string FirmwarePath,
             string FirmwareChecksumSha256,
-            string StationName);
+            string StationName,
+            string CreatedAt);
 
         private sealed record ReworkRegistrationRequest(
             string UserId,
@@ -578,7 +628,9 @@ namespace FCatFlasher.Services
             string McuId,
             string McuName,
             string StationName,
-            string Result);
+            string Result,
+            string ClientRecordId,
+            string CreatedAt);
 
         private sealed record CountResponse(int Count);
 
