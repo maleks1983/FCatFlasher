@@ -227,6 +227,23 @@ namespace FCatFlasher.Services
             return Get<List<BoxReport>>("api/box-reports") ?? new List<BoxReport>();
         }
 
+/// <summary>
+/// Коробки з найбільшими номерами: станції потрібен лише останній номер, а не всі коробки.
+/// Старий сервер параметр не знає і віддає всі коробки, що теж працює.
+/// </summary>
+        public IReadOnlyList<BoxReport> LoadLastBoxReports(int count = 1)
+        {
+            return Get<List<BoxReport>>($"api/box-reports?last={count}") ?? new List<BoxReport>();
+        }
+
+/// <summary>
+/// Коробки, в яких є ця плата (сервер шукає сам, без завантаження всіх коробок).
+/// </summary>
+        public IReadOnlyList<BoxReport> LoadBoxReportsContaining(string serial)
+        {
+            return Get<List<BoxReport>>($"api/box-reports?serial={Uri.EscapeDataString(serial)}") ?? new List<BoxReport>();
+        }
+
         public IReadOnlyList<ReworkSummary>? LoadReworkSummaries(DateTime from)
         {
             string fromText = Uri.EscapeDataString(from.Date.ToString("O"));
