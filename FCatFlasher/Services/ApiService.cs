@@ -416,6 +416,10 @@ namespace FCatFlasher.Services
                 .Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
             if (string.IsNullOrWhiteSpace(safeFileName))
                 safeFileName = $"firmware-{firmwareId}.hex";
+            // Flashing checks the file name (c0_/g0_/fcat2_ … .hex): a name taken from the
+            // product or firmware title when the header is missing has no extension.
+            if (!safeFileName.EndsWith(".hex", StringComparison.OrdinalIgnoreCase))
+                safeFileName += ".hex";
 
             string cacheDirectory = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
