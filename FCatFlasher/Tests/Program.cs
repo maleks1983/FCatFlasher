@@ -29,9 +29,9 @@ internal static class Program
                 await Test("FCAT2 diagnostics profile", TestFcat2Diagnostics);
                 await Test("fixture PWM from settings is checked within +-50", TestFixturePwm);
                 await Test("firmware filename compatibility in both directions", TestCompatibility);
-                await Test("missing rework serial is counted for every board", TestMissingReworkSerialCounter);
-                await Test("missing rework serial creates separate database rows", TestMissingReworkSerialDatabaseRows);
-                await Test("missing rework serial is derived from MCU serial", TestReworkSerialFromMcu);
+                await Test("missing rework serial is unique by MCU", TestMissingReworkSerialCounter);
+                await Test("missing rework serial keeps one database row per MCU", TestMissingReworkSerialDatabaseRows);
+                await Test("old D111111 duplicates of one MCU are cleaned up", TestMissingReworkSerialDuplicatesCleanup);
                 await Test("rework serial format follows the board type", TestReworkSerialFormat);
                 await Test("revision migration preserves pending data", TestMigration);
                 await Test("device update during HTTP remains pending", () => TestRevision(false));
@@ -202,12 +202,17 @@ internal static class Program
         var counter = new UniqueBoardCounter();
 
         Check(counter.Register("D111111", "MCU-1"), "First missing serial was not counted");
-        Check(counter.Register("d111111", "MCU-1"), "Repeated missing serial was deduplicated");
+        Check(!counter.Register("d111111", "mcu-1"), "The same MCU with D111111 was counted twice");
+        Check(counter.Register("D111111", "MCU-2"), "Another MCU with D111111 was not counted");
         Check(counter.Count == 2, "Missing serial count is incorrect");
+
+        Check(counter.Register("D111111", ""), "D111111 without MCU was not counted");
+        Check(counter.Register("D111111", ""), "Second D111111 without MCU was not counted");
+        Check(counter.Count == 4, "D111111 without MCU must count every board");
 
         Check(counter.Register("D123456", "MCU-2"), "Regular serial was not counted");
         Check(!counter.Register("D123456", "MCU-2"), "Regular serial duplicate was counted");
-        Check(counter.Count == 3, "Regular serial uniqueness changed");
+        Check(counter.Count == 5, "Regular serial uniqueness changed");
         return Task.CompletedTask;
     }
 
@@ -215,30 +220,52 @@ internal static class Program
     {
         var (db, path) = Database();
 
-        for (int index = 0; index < 2; index++)
+        foreach (string mcuId in new[] { "MCU-1", "MCU-1", "MCU-2", "", "" })
         {
             db.SaveFlashedBoard(
-                "1", "order", "D111111", "MCU-1", "STM32G0", "firmware", "REWORK",
+                "1", "order", "D111111", mcuId, "STM32G0", "firmware", "REWORK",
                 "product", string.Empty);
         }
 
-        Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE serial_number = 'D111111'") == 2,
-            "Missing serial device registration was overwritten");
-        Check(Sql(path, "SELECT COUNT(*) FROM pending_rework_registrations WHERE serial_number = 'D111111'") == 2,
-            "Missing serial rework registration was overwritten");
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE serial_number = 'D111111'") == 4,
+            "D111111 device registrations are not unique by MCU");
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_rework_registrations WHERE serial_number = 'D111111'") == 4,
+            "D111111 rework registrations are not unique by MCU");
+        Check(db.LoadPendingReworkSummariesFrom(DateTime.Today).Single().Quantity == 4,
+            "Local data quantity does not match unique boards");
         return Task.CompletedTask;
     }
 
-    private static Task TestReworkSerialFromMcu()
+    private static Task TestMissingReworkSerialDuplicatesCleanup()
     {
-        Check(MainViewModel.ResolveReflashSerial("D111111", "59001775482556") == "D5482556",
-            "MCU ID suffix was not used");
-        Check(MainViewModel.ResolveReflashSerial("d111111", "MCU: 1234567") == "D1234567",
-            "Lowercase placeholder or formatted MCU ID was not handled");
-        Check(MainViewModel.ResolveReflashSerial("D111111", "12345") == "D111111",
-            "Placeholder changed without six MCU digits");
-        Check(MainViewModel.ResolveReflashSerial("D765432", "59001775482556") == "D765432",
-            "A real serial number was replaced");
+        var (db, path) = Database();
+        // Дублікати D111111 з тим самим MCU, записані попередньою версією.
+        Sql(path, "DROP INDEX ux_pending_rework_missing_serial_mcu");
+        Sql(path, "DROP INDEX ux_pending_device_rework_missing_serial_mcu");
+        for (int index = 0; index < 3; index++)
+        {
+            Sql(path, $"""
+                INSERT INTO pending_rework_registrations
+                    (user_id, order_id, serial_number, product_name, firmware_name, firmware_path,
+                     firmware_checksum_sha256, mcu_id, mcu_name, result, created_at_ticks)
+                VALUES ('1', 'order', 'D111111', 'product', 'fw', '', '', 'MCU-1', 'STM32G0', 'OK', {index + 1})
+                """);
+            Sql(path, $"""
+                INSERT INTO pending_device_registrations
+                    (user_id, order_id, serial_number, mcu_id, mcu_name, firmware_name, firmware_path,
+                     firmware_checksum_sha256, registration_type, created_at_ticks)
+                VALUES ('1', 'order', 'D111111', 'MCU-1', 'STM32G0', 'fw', '', '', 'REWORK', {index + 1})
+                """);
+        }
+
+        db.Initialize();
+
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_rework_registrations WHERE mcu_id = 'MCU-1'") == 1,
+            "Old D111111 rework duplicates were not removed");
+        Check(Sql(path, "SELECT created_at_ticks FROM pending_rework_registrations WHERE mcu_id = 'MCU-1'") == 3,
+            "The newest D111111 rework row was not kept");
+        Check(Sql(path, "SELECT COUNT(*) FROM pending_device_registrations WHERE mcu_id = 'MCU-1'") == 1,
+            "Old D111111 device duplicates were not removed");
         return Task.CompletedTask;
     }
 

@@ -1426,8 +1426,10 @@ MainViewModelHelpers.ShowTestErrorDialog,
             if (_boardType == BoardType.Fcat2)
                 serial = NormalizeFcat2Serial(serial);
 
+            // D111111 (плата без серійника) записується як є; унікальність таких плат —
+            // за MCU (UniqueBoardCounter і унікальний індекс у LocalDatabaseService).
             return _workMode == WorkMode.Reflash
-                ? ResolveReflashSerial(serial, GetCurrentMcuId())
+                ? serial.Trim()
                 : serial;
         }
 
@@ -1437,21 +1439,6 @@ MainViewModelHelpers.ShowTestErrorDialog,
             return compact.Length == 8 && compact[0] == 'V'
                 ? $"V {compact[1..]}"
                 : serial.Trim();
-        }
-
-        internal static string ResolveReflashSerial(string serial, string mcuId)
-        {
-            const string missingSerialPlaceholder = "D111111";
-            string normalizedSerial = serial.Trim();
-
-            if (!normalizedSerial.Equals(missingSerialPlaceholder, StringComparison.OrdinalIgnoreCase))
-                return normalizedSerial;
-
-            string mcuDigits = new(mcuId.Where(char.IsDigit).ToArray());
-            if (mcuDigits.Length < 7)
-                return missingSerialPlaceholder;
-
-            return "D" + mcuDigits[^7..];
         }
 
         /// <summary>

@@ -1,23 +1,25 @@
 ﻿namespace FCatFlasher.Services
 {
 /// <summary>
-/// Рахує унікальні серійники плат у межах поточного запуску режиму.
+/// Рахує унікальні плати в межах поточного запуску режиму.
+/// Звичайна плата унікальна за серійником і MCU; плата із серійником-заглушкою
+/// D111111 — лише за MCU. Заглушка без MCU рахується щоразу: відрізнити плати нема чим.
 /// </summary>
     internal class UniqueBoardCounter
     {
-        private const string MissingSerialPlaceholder = "D111111";
-        private readonly HashSet<string> _serials = new(StringComparer.OrdinalIgnoreCase);
-        private int _missingSerialCount;
+        internal const string MissingSerialPlaceholder = "D111111";
+        private readonly HashSet<string> _keys = new(StringComparer.OrdinalIgnoreCase);
+        private int _unidentifiedCount;
 
-        public int Count => _serials.Count + _missingSerialCount;
+        public int Count => _keys.Count + _unidentifiedCount;
 
 /// <summary>
-/// Очищає набір уже врахованих серійників.
+/// Очищає набір уже врахованих плат.
 /// </summary>
         public void Reset()
         {
-            _serials.Clear();
-            _missingSerialCount = 0;
+            _keys.Clear();
+            _unidentifiedCount = 0;
         }
 
         public bool Register(string serial, string mcuId)
@@ -25,14 +27,27 @@
             if (string.IsNullOrWhiteSpace(serial))
                 return false;
 
-            if (serial.Trim().Equals(MissingSerialPlaceholder, StringComparison.OrdinalIgnoreCase))
+            string normalizedSerial = serial.Trim();
+            string normalizedMcuId = mcuId?.Trim() ?? string.Empty;
+
+            if (IsMissingSerial(normalizedSerial))
             {
-                _missingSerialCount++;
-                return true;
+                if (normalizedMcuId.Length == 0)
+                {
+                    _unidentifiedCount++;
+                    return true;
+                }
+
+                return _keys.Add($"MCU\u001F{normalizedMcuId}");
             }
 
-            string key = $"{serial.Trim()}\u001F{mcuId.Trim()}";
-            return _serials.Add(key);
+            return _keys.Add($"SN\u001F{normalizedSerial}\u001F{normalizedMcuId}");
+        }
+
+        public static bool IsMissingSerial(string? serial)
+        {
+            return serial != null
+                && serial.Trim().Equals(MissingSerialPlaceholder, StringComparison.OrdinalIgnoreCase);
         }
     }
 }

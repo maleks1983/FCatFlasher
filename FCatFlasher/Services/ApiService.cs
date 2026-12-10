@@ -229,12 +229,42 @@ namespace FCatFlasher.Services
                     OrderId = group.Key.OrderId,
                     ProductName = group.Key.ProductName,
                     FirmwareName = group.Select(item => item.FirmwareName).FirstOrDefault() ?? string.Empty,
-                    Quantity = group.Count(),
+                    Quantity = CountUniqueReworkBoards(group),
                     FirstCreatedAt = group.Min(item => item.CreatedAt),
                     LastCreatedAt = group.Max(item => item.CreatedAt)
                 })
                 .OrderByDescending(item => item.LastCreatedAt)
                 .ToList();
+        }
+
+/// <summary>
+/// Унікальні плати замовлення: звичайна — за серійником, D111111 — за MCU.
+/// D111111 без MCU (сервер його не віддав) рахується окремо кожен запис.
+/// </summary>
+        private static int CountUniqueReworkBoards(IEnumerable<ReworkRegistrationResponse> registrations)
+        {
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int unidentified = 0;
+
+            foreach (ReworkRegistrationResponse item in registrations)
+            {
+                string serial = item.SerialNumber?.Trim() ?? string.Empty;
+                string mcuId = item.McuId?.Trim() ?? string.Empty;
+
+                if (UniqueBoardCounter.IsMissingSerial(serial) || serial.Length == 0)
+                {
+                    if (mcuId.Length == 0)
+                        unidentified++;
+                    else
+                        keys.Add("MCU\u001F" + mcuId);
+                }
+                else
+                {
+                    keys.Add("SN\u001F" + serial);
+                }
+            }
+
+            return keys.Count + unidentified;
         }
 
 /// <summary>
@@ -672,7 +702,8 @@ namespace FCatFlasher.Services
             string FirmwareName,
             string McuName,
             string Result,
-            DateTime CreatedAt);
+            DateTime CreatedAt,
+            string? McuId = null);
     }
 
 /// <summary>

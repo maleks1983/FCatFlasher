@@ -208,6 +208,7 @@ namespace FCatFlasher.Services
                 EnsureColumn(connection, "pending_device_registrations", column, "TEXT NOT NULL DEFAULT ''");
             RequeueRejected(connection);
             EnsureUniquePendingReworkSerials(connection);
+            EnsureUniqueMissingSerialMcus(connection);
         }
 
 /// <summary>
@@ -1665,9 +1666,9 @@ namespace FCatFlasher.Services
                 IndexExists(connection, "ux_pending_rework_serial_regular")
                 && IndexExists(connection, "ux_pending_device_rework_serial_regular");
 
-            // D111111 now creates a separate row for every board. Removing the old
-            // MCU-based indexes is enough for an already migrated database; do not
-            // rerun the expensive duplicate-cleanup queries on every application start.
+            // The old MCU-based indexes are replaced by ux_*_missing_serial_mcu
+            // (EnsureUniqueMissingSerialMcus). Do not rerun the expensive
+            // duplicate-cleanup queries below on every application start.
             using (var obsoleteIndexCommand = connection.CreateCommand())
             {
                 obsoleteIndexCommand.CommandText =
@@ -1776,6 +1777,73 @@ namespace FCatFlasher.Services
                 """;
 
             command.ExecuteNonQuery();
+        }
+
+/// <summary>
+/// Плата з серійником-заглушкою D111111 унікальна за MCU: повторна перепрошивка тієї ж плати
+/// оновлює її рядок, а не додає новий. Старі дублікати прибираються (лишається найновіший).
+/// Заглушка без MCU лишається окремим рядком на кожну плату.
+/// </summary>
+        private static void EnsureUniqueMissingSerialMcus(SqliteConnection connection)
+        {
+            if (IndexExists(connection, "ux_pending_rework_missing_serial_mcu")
+                && IndexExists(connection, "ux_pending_device_rework_missing_serial_mcu"))
+                return;
+
+            using var transaction = connection.BeginTransaction();
+            using var command = connection.CreateCommand();
+            command.Transaction = transaction;
+            command.CommandText =
+                """
+                DELETE FROM pending_rework_registrations
+                WHERE upper(serial_number) = 'D111111'
+                  AND mcu_id <> ''
+                  AND EXISTS (
+                      SELECT 1
+                      FROM pending_rework_registrations newer
+                      WHERE upper(newer.serial_number) = 'D111111'
+                        AND lower(newer.mcu_id) = lower(pending_rework_registrations.mcu_id)
+                        AND (
+                            newer.created_at_ticks > pending_rework_registrations.created_at_ticks
+                            OR (
+                                newer.created_at_ticks = pending_rework_registrations.created_at_ticks
+                                AND newer.id > pending_rework_registrations.id
+                            )
+                        )
+                  );
+
+                DELETE FROM pending_device_registrations
+                WHERE registration_type = 'REWORK'
+                  AND upper(serial_number) = 'D111111'
+                  AND mcu_id <> ''
+                  AND EXISTS (
+                      SELECT 1
+                      FROM pending_device_registrations newer
+                      WHERE newer.registration_type = 'REWORK'
+                        AND upper(newer.serial_number) = 'D111111'
+                        AND lower(newer.mcu_id) = lower(pending_device_registrations.mcu_id)
+                        AND (
+                            newer.created_at_ticks > pending_device_registrations.created_at_ticks
+                            OR (
+                                newer.created_at_ticks = pending_device_registrations.created_at_ticks
+                                AND newer.id > pending_device_registrations.id
+                            )
+                        )
+                  );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_pending_rework_missing_serial_mcu
+                ON pending_rework_registrations (mcu_id COLLATE NOCASE)
+                WHERE upper(serial_number) = 'D111111'
+                  AND mcu_id <> '';
+
+                CREATE UNIQUE INDEX IF NOT EXISTS ux_pending_device_rework_missing_serial_mcu
+                ON pending_device_registrations (mcu_id COLLATE NOCASE)
+                WHERE registration_type = 'REWORK'
+                  AND upper(serial_number) = 'D111111'
+                  AND mcu_id <> '';
+                """;
+            command.ExecuteNonQuery();
+            transaction.Commit();
         }
 
         private static bool IndexExists(SqliteConnection connection, string indexName)
