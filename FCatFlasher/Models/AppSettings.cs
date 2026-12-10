@@ -20,5 +20,7 @@
         public bool FastRdp { get; set; } = true;
         /// <summary>PWM стенда: SIG (FCAT) / PWM (FCAT2) у звіті має бути в межах ±50. 0 — як раніше (SIG не нуль).</summary>
         public int FixturePwm { get; set; }
+        /// <summary>«Отримати із завдань»: production data comes from the task taken on the site.</summary>
+        public bool ProductionFromTasks { get; set; }
     }
 }

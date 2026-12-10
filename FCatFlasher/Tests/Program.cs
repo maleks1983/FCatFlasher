@@ -58,6 +58,7 @@ internal static class Program
                 await Test("registration failure stops without counting a board", TestRegistrationFailure);
                 await Test("firmware is checked against the server library before flashing", TestFirmwareLibraryGuard);
                 await Test("server 422 and 400 keep a registration queued, 400 without a serial takes it out", TestServerRejections);
+                await Test("production task taken on the site gives product, firmware and quantity", TestActiveProductionTask);
                 await Test("only a valid serial locks the serial field during the test", TestSerialFieldLock);
                 await Test("firmware selected during a cycle is checked and flashed", () => TestFirmwareChangedDuringCycle(true));
                 await Test("unknown firmware selected during a cycle is not flashed", () => TestFirmwareChangedDuringCycle(false));
@@ -540,6 +541,32 @@ internal static class Program
         release.SetResult();
         await Task.WhenAll(first, second);
         Check(requests == 1, "Concurrent sync duplicated a POST");
+    }
+
+    private static async Task TestActiveProductionTask()
+    {
+        var api = new ApiService("http://test.invalid/", new Handler(_ => Task.CompletedTask, request =>
+            request.RequestUri!.AbsolutePath switch
+            {
+                "/api/date-plans/my-active" =>
+                    "[{\"id\":5,\"rework\":true,\"status\":\"AWAITING_FLASH\",\"productId\":1,\"quantity\":10}," +
+                    "{\"id\":7,\"rework\":false,\"productionTaskId\":4,\"operationName\":\"Прошивка\",\"productId\":2,\"quantity\":100}]",
+                "/api/products" =>
+                    "[{\"id\":2,\"name\":\"FCAT2 Єдрон\",\"boardTypeName\":\"FCAT2\",\"g0FirmwareId\":9,\"g0FirmwareName\":\"fcat2_edron\"}]",
+                _ => "[]"
+            }));
+
+        ProductionTaskInfo? task = await Task.Run(api.LoadActiveProductionTask);
+
+        Check(task != null && task.TaskId == 7 && task.ProductionTaskId == 4 && task.Quantity == 100 &&
+              task.ProductName == "FCAT2 Єдрон" && task.BoardTypeName == "FCAT2" &&
+              task.G0FirmwareId == 9 && task.G0FirmwareName == "fcat2_edron" && task.C0FirmwareId == null,
+            "The production task was not read from the site");
+        Check(task!.DisplayName.Contains("Завдання №4") && task.DisplayName.Contains("100 шт"),
+            "The task is not described for the flasher: " + task.DisplayName);
+
+        var none = new ApiService("http://test.invalid/", new Handler(_ => Task.CompletedTask, _ => "[]"));
+        Check(await Task.Run(none.LoadActiveProductionTask) == null, "A task was found where none is taken");
     }
 
     private static Task TestAtomicSave()
