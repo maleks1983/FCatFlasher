@@ -40,6 +40,32 @@ namespace FCatFlasher
             FirmwareNameTextBox.Focus();
         }
 
+        /// <summary>
+        /// Fills the dialog from the task taken on the site: name, quantity and board type are
+        /// the task's and cannot be changed; with two firmware files the flasher picks the MCU.
+        /// </summary>
+        public void UseTask(string taskText, IReadOnlyList<string> firmwareFiles, BoardType? boardType)
+        {
+            TaskTextBlock.Text = taskText;
+            TaskPanel.Visibility = Visibility.Visible;
+            FirmwareNameTextBox.IsReadOnly = true;
+            BoxQuantityTextBox.IsReadOnly = true;
+            if (boardType.HasValue)
+            {
+                SetBoardType(boardType.Value);
+                BoardTypeComboBox.IsEnabled = false;
+            }
+
+            TaskFirmwareComboBox.ItemsSource = firmwareFiles;
+            TaskFirmwareComboBox.SelectedIndex = firmwareFiles.Count > 0 ? 0 : -1;
+            TaskFirmwarePanel.Visibility = firmwareFiles.Count > 1
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
+
+        /// <summary>Index of the firmware file chosen for the task (0 when there is one).</summary>
+        public int TaskFirmwareIndex { get; private set; }
+
         public string FirmwareName { get; private set; } = string.Empty;
 
         public int BoxQuantity { get; private set; }
@@ -71,6 +97,7 @@ namespace FCatFlasher
 
             FirmwareName = firmwareName;
             BoxQuantity = boxQuantity;
+            TaskFirmwareIndex = Math.Max(0, TaskFirmwareComboBox.SelectedIndex);
             StartMode = StartNewBoxRadioButton.IsChecked == true
                 ? ProductionBoxStartMode.StartNew
                 : ProductionBoxStartMode.ContinueExisting;

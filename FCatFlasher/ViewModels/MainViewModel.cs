@@ -369,6 +369,36 @@ namespace FCatFlasher.ViewModels
             }
         }
 
+        private bool _productionFromTasks;
+        /// <summary>
+        /// «Отримати із завдань»: production takes the product, firmware and quantity from the
+        /// task the flasher took on the site instead of manual entry.
+        /// </summary>
+        public bool ProductionFromTasks
+        {
+            get => _productionFromTasks;
+            set
+            {
+                _productionFromTasks = value;
+                OnPropertyChanged();
+                if (!value)
+                    ProductionTaskText = string.Empty;
+                SaveSettings();
+            }
+        }
+
+        private string _productionTaskText = string.Empty;
+        /// <summary>The site task the current production cycle flashes for.</summary>
+        public string ProductionTaskText
+        {
+            get => _productionTaskText;
+            set
+            {
+                _productionTaskText = value;
+                OnPropertyChanged();
+            }
+        }
+
         private bool _fastRdp = true;
         /// <summary>Швидкий RDP 0xBB (налаштування): прямий запис FLASH_OPTR замість sendOptionBytesCmd.</summary>
         public bool FastRdp
@@ -656,7 +686,9 @@ MainViewModelHelpers.ShowTestErrorDialog,
             FlashCommand = new RelayCommand(
                 async () =>
                 {
-                    if (!RequestProductionStartData())
+                    if (ProductionFromTasks
+                            ? !await RequestProductionTaskData()
+                            : !RequestProductionStartData())
                         return;
 
                     if (!await VerifyFirmwareInLibrary("Виробнича прошивка", FirmwarePath))
@@ -1165,6 +1197,117 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
             FirmwareName = window.FirmwareName;
             BoxQuantity = window.BoxQuantity;
+            return true;
+        }
+
+        /// <summary>
+        /// «Отримати із завдань»: loads the production task taken on the site, downloads its
+        /// firmware from the library and fills the name and box quantity from it.
+        /// </summary>
+        private async Task<bool> RequestProductionTaskData()
+        {
+            if (IsBusy || _isClosed)
+                return false;
+
+            ProductionTaskInfo? task;
+            _loadingData = true;
+            IsBusy = true;
+            try
+            {
+                task = await Task.Run(_apiService.LoadActiveProductionTask);
+            }
+            catch (Exception ex)
+            {
+                if (!_isClosed)
+                {
+                    Log += "PRODUCTION TASK API ERROR: " + ex.Message + "\n";
+                    MessageBox.Show("Не вдалося завантажити завдання з сайту.",
+                        "Прошивка", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return false;
+            }
+            finally
+            {
+                _loadingData = false;
+                IsBusy = false;
+            }
+            if (_isClosed)
+                return false;
+
+            if (task == null)
+            {
+                MessageBox.Show("У вас немає взятого завдання продакшну. Візьміть його на сайті (Головна → Моя зміна → «Взяти»).",
+                    "Прошивка", MessageBoxButton.OK, MessageBoxImage.Information);
+                return false;
+            }
+
+            var files = new List<(long Id, string Name)>();
+            if (task.C0FirmwareId.HasValue)
+                files.Add((task.C0FirmwareId.Value, task.C0FirmwareName));
+            if (task.G0FirmwareId.HasValue)
+                files.Add((task.G0FirmwareId.Value, task.G0FirmwareName));
+            if (files.Count == 0)
+            {
+                MessageBox.Show($"У продукту «{task.ProductName}» немає прошивки в бібліотеці. Зверніться до адміністратора.",
+                    "Прошивка", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+
+            BoardType? boardType = string.IsNullOrWhiteSpace(task.BoardTypeName)
+                ? null
+                : task.BoardTypeName.Contains("FCAT2", StringComparison.OrdinalIgnoreCase) ? BoardType.Fcat2 : BoardType.Fcat;
+            var window = new ProductionStartWindow(
+                task.ProductName,
+                task.Quantity,
+                _boxTracking.CurrentBoxNumber,
+                _boxTracking.CurrentBoxCount)
+            {
+                Owner = Application.Current.MainWindow
+            };
+            window.UseTask(task.DisplayName, files.Select(file => file.Name).ToList(), boardType);
+
+            if (window.ShowDialog() != true)
+                return false;
+
+            _boardType = window.BoardType;
+            _diagnosticsParser.BoardType = _boardType.DisplayName();
+            _testFirmwareService.BoardType = _boardType;
+
+            (long firmwareId, string firmwareFile) = files[Math.Min(window.TaskFirmwareIndex, files.Count - 1)];
+            string path;
+            _loadingData = true;
+            IsBusy = true;
+            try
+            {
+                path = await Task.Run(() => _apiService.DownloadFirmware(firmwareId, firmwareFile));
+            }
+            catch (Exception ex)
+            {
+                if (!_isClosed)
+                {
+                    Log += "FIRMWARE DOWNLOAD ERROR: " + ex.Message + "\n";
+                    MessageBox.Show("Не вдалося завантажити файл прошивки з бази.",
+                        "Прошивка", MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return false;
+            }
+            finally
+            {
+                _loadingData = false;
+                IsBusy = false;
+            }
+            if (_isClosed)
+                return false;
+
+            if (window.StartMode == global::FCatFlasher.ProductionBoxStartMode.StartNew &&
+                !CompleteCurrentProductionBox(showDialog: false))
+                return false;
+
+            FirmwarePath = path;
+            FirmwareName = task.ProductName;
+            BoxQuantity = task.Quantity;
+            ProductionTaskText = task.DisplayName;
+            Log += $"=== TASK: {task.DisplayName} · {firmwareFile} ===\n";
             return true;
         }
 
@@ -3368,6 +3511,7 @@ MainViewModelHelpers.ShowTestErrorDialog,
             ApiBaseUrl = settings.ApiBaseUrl;
             FastRdp = settings.FastRdp;
             FixturePwm = settings.FixturePwm;
+            ProductionFromTasks = settings.ProductionFromTasks;
         }
 
         /// <summary>
@@ -3392,7 +3536,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 TestFirmwareDirectory = TestFirmwareDirectory,
                 ApiBaseUrl = ApiBaseUrl,
                 FastRdp = FastRdp,
-                FixturePwm = FixturePwm
+                FixturePwm = FixturePwm,
+                ProductionFromTasks = ProductionFromTasks
             });
         }
 

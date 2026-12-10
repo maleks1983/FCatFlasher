@@ -325,6 +325,49 @@ namespace FCatFlasher.Services
                 .ToList();
         }
 
+        /// <summary>
+        /// Production task the flasher has taken on the site (Головна → Моя зміна): the
+        /// product, its firmware and the quantity of the box. Null when none is taken.
+        /// </summary>
+        public ProductionTaskInfo? LoadActiveProductionTask()
+        {
+            List<DatePlanResponse>? tasks =
+                Get<List<DatePlanResponse>>("api/date-plans/my-active");
+
+            DatePlanResponse? task = tasks?
+                .Where(item => item.Rework != true && item.Completed != true)
+                .OrderByDescending(item => item.Id)
+                .FirstOrDefault();
+            if (task == null)
+                return null;
+
+            List<ProductResponse>? products =
+                Get<List<ProductResponse>>("api/products");
+            ProductResponse? product = products?
+                .FirstOrDefault(item => item.Id == (task.ProductId ?? 0));
+
+            return new ProductionTaskInfo
+            {
+                TaskId = task.Id,
+                BoxId = task.BoxId,
+                ProductionTaskId = task.ProductionTaskId,
+                OperationName = task.OperationName?.Trim() ?? string.Empty,
+                Quantity = task.Quantity ?? 0,
+                ProductName = product?.Name?.Trim()
+                    ?? task.ProductName?.Trim()
+                    ?? string.Empty,
+                BoardTypeName = product?.BoardTypeName?.Trim() ?? string.Empty,
+                C0FirmwareName = product?.C0FirmwareName?.Trim()
+                    ?? task.C0FirmwareName?.Trim()
+                    ?? string.Empty,
+                G0FirmwareName = product?.G0FirmwareName?.Trim()
+                    ?? task.G0FirmwareName?.Trim()
+                    ?? string.Empty,
+                C0FirmwareId = product?.C0FirmwareId ?? task.C0FirmwareId,
+                G0FirmwareId = product?.G0FirmwareId ?? task.G0FirmwareId
+            };
+        }
+
         public string DownloadFirmware(long firmwareId, string fileName)
         {
             string expectedChecksum = LoadFirmwareChecksum(firmwareId);
@@ -602,7 +645,9 @@ namespace FCatFlasher.Services
             string? C0FirmwareName,
             string? G0FirmwareName,
             long? C0FirmwareId,
-            long? G0FirmwareId);
+            long? G0FirmwareId,
+            long? ProductionTaskId = null,
+            string? OperationName = null);
 
         private sealed record ProductResponse(
             long Id,
@@ -611,7 +656,8 @@ namespace FCatFlasher.Services
             string? C0FirmwareName,
             string? G0FirmwareName,
             long? C0FirmwareId,
-            long? G0FirmwareId);
+            long? G0FirmwareId,
+            string? BoardTypeName = null);
 
         private sealed record FirmwareMetadataResponse(
             long Id,
@@ -632,6 +678,35 @@ namespace FCatFlasher.Services
 /// <summary>
 /// Дані rework-замовлення, які потрібні flasher-додатку.
 /// </summary>
+    /// <summary>
+    /// Production box the flasher took on the site: what to flash and how many.
+    /// </summary>
+    internal class ProductionTaskInfo
+    {
+        public long TaskId { get; set; }
+        public long? BoxId { get; set; }
+        public long? ProductionTaskId { get; set; }
+        public string OperationName { get; set; } = string.Empty;
+        public int Quantity { get; set; }
+        public string ProductName { get; set; } = string.Empty;
+        public string BoardTypeName { get; set; } = string.Empty;
+        public string C0FirmwareName { get; set; } = string.Empty;
+        public string G0FirmwareName { get; set; } = string.Empty;
+        public long? C0FirmwareId { get; set; }
+        public long? G0FirmwareId { get; set; }
+
+        public string DisplayName
+        {
+            get
+            {
+                string task = ProductionTaskId.HasValue ? $"Завдання №{ProductionTaskId}" : $"Завдання {TaskId}";
+                string box = BoxId.HasValue ? $" · коробка {BoxId}" : string.Empty;
+                string operation = string.IsNullOrWhiteSpace(OperationName) ? string.Empty : $" · {OperationName}";
+                return $"{task}{box}{operation} · {ProductName} · {Quantity} шт";
+            }
+        }
+    }
+
     internal class ReworkOrderInfo
     {
         public long TaskId { get; set; }
