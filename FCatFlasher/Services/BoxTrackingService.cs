@@ -12,6 +12,7 @@ namespace FCatFlasher.Services
 
         public int FlashedToday { get; private set; }
         public bool HasCurrentBox => _boxSession.HasBoards;
+        public bool ContainsBoard(string serial) => _boxSession.ContainsBoard(serial);
         public int CurrentBoxCount => _boxSession.CurrentCount;
         public int CurrentBoxNumber => _boxSession.BoxNumber;
 
@@ -82,7 +83,8 @@ namespace FCatFlasher.Services
             if (boxQuantity <= 0)
                 return null;
 
-            _boxSession.AddBoard(serial);
+            if (!_boxSession.AddBoard(serial))
+                return null;
             FlashedToday++;
 
             if (!_boxSession.IsFull(boxQuantity))

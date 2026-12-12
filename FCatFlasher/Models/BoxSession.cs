@@ -17,17 +17,33 @@
         {
             BoxNumber = state.BoxNumber;
             _serialNumbers.Clear();
-            _serialNumbers.AddRange(state.SerialNumbers);
+            // A box saved before boards were unique may hold a board twice: keep it once.
+            foreach (string serial in state.SerialNumbers)
+                AddBoard(serial);
             CurrentCount = _serialNumbers.Count;
         }
 
 /// <summary>
-/// Додає серійник прошитої плати до поточної коробки.
+/// Чи є плата з цим серійником у поточній коробці.
 /// </summary>
-        public void AddBoard(string serial)
+        public bool ContainsBoard(string serial)
         {
+            string normalized = serial?.Trim() ?? string.Empty;
+            return normalized.Length > 0 && _serialNumbers.Any(item =>
+                string.Equals(item?.Trim(), normalized, StringComparison.OrdinalIgnoreCase));
+        }
+
+/// <summary>
+/// Додає серійник прошитої плати до поточної коробки. Плата, яка вже є в коробці
+/// (прошита повторно), не додається вдруге: повертає false.
+/// </summary>
+        public bool AddBoard(string serial)
+        {
+            if (ContainsBoard(serial))
+                return false;
             _serialNumbers.Add(serial);
             CurrentCount++;
+            return true;
         }
 
 /// <summary>

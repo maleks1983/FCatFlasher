@@ -3340,11 +3340,25 @@ MainViewModelHelpers.ShowTestErrorDialog,
 
             ProductionBoxState? boxState = null;
             BoxReport? completedBox = null;
+            bool alreadyInBox = false;
             if (_workMode == WorkMode.Production)
             {
                 var pendingBox = new BoxTrackingService();
                 pendingBox.Restore(_boxTracking.GetState(BoxQuantity, FirmwareName));
-                completedBox = pendingBox.RegisterFlashedBoard(BoxQuantity, GetCurrentBoardSerial(), FirmwareName);
+                string serial = GetCurrentBoardSerial();
+                // A board already packed (this box or a closed one) is only reflashed: it is not
+                // counted again and does not go into the box a second time.
+                BoxReport? packedIn = pendingBox.ContainsBoard(serial)
+                    ? null
+                    : _localDatabaseService.LoadPendingBoxReports()
+                        .FirstOrDefault(report => BoxReportEditor.Contains(report, serial));
+                alreadyInBox = packedIn != null || pendingBox.ContainsBoard(serial);
+                if (alreadyInBox)
+                    Log += packedIn != null
+                        ? $">>> Плата {serial} уже є в коробці № {packedIn.BoxNumber}: прошивку оновлено, у поточну коробку не додано\n"
+                        : $">>> Плата {serial} уже є в поточній коробці: прошивку оновлено, кількість не змінено\n";
+                else
+                    completedBox = pendingBox.RegisterFlashedBoard(BoxQuantity, serial, FirmwareName);
                 if (completedBox != null)
                     pendingBox.NextBox();
                 boxState = pendingBox.GetState(BoxQuantity, FirmwareName);
@@ -3371,7 +3385,8 @@ MainViewModelHelpers.ShowTestErrorDialog,
                 _completedBox = completedBox;
                 NotifyProductionBoxChanged();
             }
-            IncrementTodayCounter(GetCurrentRegistrationType());
+            if (!alreadyInBox)
+                IncrementTodayCounter(GetCurrentRegistrationType());
             LoadLocalDataForCurrentTab();
             if (!_currentUser.IsOffline)
                 ScheduleBackgroundSync();

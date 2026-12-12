@@ -1,4 +1,5 @@
 ﻿using FCatFlasher.Models;
+using System.Globalization;
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
@@ -400,14 +401,19 @@ namespace FCatFlasher.Services
 
         public string DownloadFirmware(long firmwareId, string fileName)
         {
-            string expectedChecksum = LoadFirmwareChecksum(firmwareId);
+            FirmwareMetadataResponse? metadata = LoadFirmwareMetadata(firmwareId);
+            string expectedChecksum = metadata?.DataChecksumSha256?.Trim() ?? string.Empty;
+            // FCAT2 firmware with its parameters is named from them, as the site names it:
+            // the download header may carry a name made from the firmware title instead.
+            string? fcat2FileName = metadata == null ? null : BuildFcat2FileName(metadata);
 
             using HttpResponseMessage response = _httpClient
                 .GetAsync($"api/firmware/{firmwareId}/download")
                 .GetAwaiter().GetResult();
             response.EnsureSuccessStatusCode();
 
-            string downloadFileName = response.Content.Headers.ContentDisposition?.FileNameStar
+            string downloadFileName = fcat2FileName
+                ?? response.Content.Headers.ContentDisposition?.FileNameStar
                 ?? response.Content.Headers.ContentDisposition?.FileName?.Trim('"')
                 ?? fileName;
             downloadFileName = Path.GetFileName(downloadFileName);
@@ -484,15 +490,52 @@ namespace FCatFlasher.Services
                 .ToList();
         }
 
-        private string LoadFirmwareChecksum(long firmwareId)
+        private FirmwareMetadataResponse? LoadFirmwareMetadata(long firmwareId)
         {
             List<FirmwareMetadataResponse>? firmwares =
                 Get<List<FirmwareMetadataResponse>>("api/firmware");
-            return firmwares?
-                .FirstOrDefault(firmware => firmware.Id == firmwareId)?
-                .DataChecksumSha256?
-                .Trim()
-                ?? string.Empty;
+            return firmwares?.FirstOrDefault(firmware => firmware.Id == firmwareId);
+        }
+
+        /// <summary>
+        /// FCAT2 file name from the firmware parameters, the way the site builds it:
+        /// fcat2_ + the flags that are on (em1, ac1, ns1, dr1, es1, sl1) + it, pb, st, si, ad, pa.
+        /// Null when the firmware is not FCAT2 or has no FCAT2 parameters (older firmware).
+        /// </summary>
+        internal static string? BuildFcat2FileName(FirmwareMetadataResponse firmware)
+        {
+            if (firmware.ImpactActivationThresholdMilliG is not int threshold ||
+                firmware.PowerButtonHoldTimeSeconds is not int powerButton ||
+                firmware.SafetyTimerSeconds is not int safetyTimer ||
+                firmware.ActivatorSelfInitiationTimerSeconds is not int selfInitiation ||
+                firmware.ActivationDelaySeconds is not int activationDelay ||
+                firmware.PreArmMinDurationSeconds is not int preArm)
+                return null;
+
+            var parts = new List<string>();
+            if (firmware.ExtendedModeOnly == true) parts.Add("em1");
+            if (firmware.AccelerometerEnabled == true) parts.Add("ac1");
+            if (firmware.NoSelfInitiation == true) parts.Add("ns1");
+            if (firmware.DisarmResetsSelfInitiation == true) parts.Add("dr1");
+            if (firmware.UseExternalSwitch == true) parts.Add("es1");
+            if (firmware.SignalLastSeenTimeoutEnabled == true) parts.Add("sl1");
+            parts.Add("it" + (threshold % 1000 == 0
+                ? (threshold / 1000).ToString(CultureInfo.InvariantCulture)
+                : $"{threshold / 1000}.{threshold % 1000 / 100}"));
+            parts.Add("pb" + FormatFcat2Duration(powerButton));
+            parts.Add("st" + FormatFcat2Duration(safetyTimer));
+            parts.Add("si" + FormatFcat2Duration(selfInitiation));
+            parts.Add("ad" + FormatFcat2Duration(activationDelay));
+            parts.Add("pa" + FormatFcat2Duration(preArm));
+            return "fcat2_" + string.Join("-", parts) + ".hex";
+        }
+
+        private static string FormatFcat2Duration(int seconds)
+        {
+            if (seconds == 0) return "0s";
+            if (seconds % 3600 == 0) return seconds / 3600 + "h";
+            if (seconds % 60 == 0) return seconds / 60 + "m";
+            return seconds + "s";
         }
 
 /// <summary>
@@ -693,11 +736,23 @@ namespace FCatFlasher.Services
             long? G0FirmwareId,
             string? BoardTypeName = null);
 
-        private sealed record FirmwareMetadataResponse(
+        internal sealed record FirmwareMetadataResponse(
             long Id,
             string? Name,
             string? FileName,
-            string? DataChecksumSha256);
+            string? DataChecksumSha256,
+            bool? ExtendedModeOnly = null,
+            bool? AccelerometerEnabled = null,
+            bool? NoSelfInitiation = null,
+            bool? DisarmResetsSelfInitiation = null,
+            bool? UseExternalSwitch = null,
+            bool? SignalLastSeenTimeoutEnabled = null,
+            int? ImpactActivationThresholdMilliG = null,
+            int? PowerButtonHoldTimeSeconds = null,
+            int? SafetyTimerSeconds = null,
+            int? ActivatorSelfInitiationTimerSeconds = null,
+            int? ActivationDelaySeconds = null,
+            int? PreArmMinDurationSeconds = null);
 
         private sealed record ReworkRegistrationResponse(
             string OrderId,

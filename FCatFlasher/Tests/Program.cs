@@ -194,6 +194,17 @@ internal static class Program
         Check(FirmwareCompatibility.Validate("G0", g0 + ".missing").Contains("ERROR"), "Missing file accepted");
         Check(FirmwareCompatibility.ValidateBoard("FCAT2", fcat2) == "", "FCAT2 firmware filename rejected");
         Check(FirmwareCompatibility.ValidateBoard("FCAT2", Path.Combine(TestRoot, "fcat20_test.hex")).Contains("ERROR"), "Invalid FCAT2 prefix accepted");
+
+        var withParameters = new ApiService.FirmwareMetadataResponse(1, "FCAT2 Базова", "fcat2_bazova.hex", null,
+            AccelerometerEnabled: true, NoSelfInitiation: true, UseExternalSwitch: true,
+            ImpactActivationThresholdMilliG: 12000, PowerButtonHoldTimeSeconds: 3, SafetyTimerSeconds: 120,
+            ActivatorSelfInitiationTimerSeconds: 1800, ActivationDelaySeconds: 0, PreArmMinDurationSeconds: 3);
+        Check(ApiService.BuildFcat2FileName(withParameters) == "fcat2_ac1-ns1-es1-it12-pb3s-st2m-si30m-ad0s-pa3s.hex",
+            "FCAT2 file name not built from parameters: " + ApiService.BuildFcat2FileName(withParameters));
+        Check(ApiService.BuildFcat2FileName(withParameters with { ImpactActivationThresholdMilliG = 8500, SafetyTimerSeconds = 3600 })
+            == "fcat2_ac1-ns1-es1-it8.5-pb3s-st1h-si30m-ad0s-pa3s.hex", "FCAT2 fractional threshold or hours misformatted");
+        Check(ApiService.BuildFcat2FileName(new ApiService.FirmwareMetadataResponse(2, "FCAT2 Єдрон", "fcat2_yedron.hex", null)) == null,
+            "Firmware without FCAT2 parameters got a generated name");
         return Task.CompletedTask;
     }
 
@@ -334,6 +345,13 @@ internal static class Program
         db.CompleteProductionBox("1", partial, tracker.GetState(2, "firmware"));
         Check(db.LoadProductionBox("1")!.BoxNumber == 3 && db.LoadPendingBoxReports().Count == 2,
             "Manual completion was not persisted");
+
+        var repeat = new BoxTrackingService();
+        Check(repeat.RegisterFlashedBoard(2, "V 1234567", "firmware") == null &&
+              repeat.RegisterFlashedBoard(2, "v 1234567 ", "firmware") == null &&
+              repeat.CurrentBoxCount == 1, "A board flashed twice was counted twice in the box");
+        repeat.Restore(new ProductionBoxState { BoxNumber = 449, SerialNumbers = { "D0000001", "D0000001" } });
+        Check(repeat.CurrentBoxCount == 1, "A saved box kept a board twice");
         return Task.CompletedTask;
     }
 
